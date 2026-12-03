@@ -9,7 +9,7 @@ Track A ticks its tasks and its side of the interface checklist here. A task is 
 - [x] A1. Analysis on synthetic signals (`g3xn/sound.py`, `tests/test_sound.py`, 17 tests)
 - [x] A2. Audio: WAV files, devices, the gate and the fake loop (`g3xn/audio.py`, `tests/test_audio.py`, 22 tests)
 - [x] A3. Pedal-side hooks (`g3xn/daemon.py` worker, `g3xn/sim.py`, `g3xn/service.py`, `tests/test_levelmatch_hooks.py`, `tests/lm_fixtures.py`, 9 tests)
-- [ ] A4. The session: queue, plan, notes and decisions (`g3xn/levelmatch.py`, `tests/test_levelmatch.py` StoreTest, 24 tests)
+- [x] A4. The session: queue, plan, notes and decisions (`g3xn/levelmatch.py`, `tests/test_levelmatch.py` StoreTest, 24 tests)
 - [ ] A5. The jobs: record, probe, Hi-Z gain, calibrate, measure, listen, save (`tests/test_levelmatch.py` EngineTest, 33 tests)
 - [ ] A6. Daemon routes and the event (`tests/test_levelmatch_daemon.py`, 21 tests)
 - [ ] A7. MCP tools and the chat (`tests/test_levelmatch_mcp.py`, 9 tests)
@@ -72,3 +72,17 @@ A block is ticked here when its Track A route or tool and its named tests are in
 12. A3, `service.write_patch` checks `problems()` before it keeps the old patch, so a refused write leaves no file in `replaced/`. Its text is `pedal.write`'s: "refusing to write: ...". `write_tone` now goes through it, so a bad tone over a full slot names the bad tone first.
 13. A3, `tests/test_levelmatch_hooks.py` has two classes. `HooksTest` (5 tests) needs no worker. `WatchTest` (4 tests) runs a `PedalWorker` and skips without the app extra, as `test_daemon.py` does.
 14. A3, `VirtualPedal.press` takes the raw chain position, as `turn_knob` and `set_enabled` do. MS 1959 takes two positions. So in the A4 fixture's p107 chain (Comp, MS 1959, AnalogCho), AnalogCho sits at raw position 3, not 2. A5 tests 23 and 29 press position 3 for AnalogCho.
+15. A4, `save`, `slot_for` and `_pedal` came in A4, not A5. StoreTest tests 18 and 21 call `save`. A5 adds the busy refusal to `save`, `build_queue`, `set_rig` and `set_patch`, because no job exists before A5.
+16. A4, no job exists yet, so a plan step reads done, skipped or todo. A5 adds `doing` together with the jobs.
+17. A4, a gig entry whose backup slot is `reference_from` joins ref's song. It makes no patch, so `reference_from` stays out of the queue.
+18. A4, the queue also leaves out the backup's scratch slot (150). Fact 1 puts Cameron's own patches in slots 76 to 149. The scratch slot holds whatever was auditioned last, and the spec never saves to it.
+19. A4, the set-order refusal. The route rule exempts only a patch that is saved already. The screen's Save rule also exempts a patch with a `target_slot`. `slot_for` follows the screen: the refusal applies only when the slot comes from `next_slot()`. An earlier patch counts as placed once it has a `saved_slot`, or once it is removed.
+20. A4, `next_slot()` also skips each slot that a queue patch holds as `target_slot`, so two patches never get the same slot.
+21. A4, a slot sent to `save` follows the `target_slot` rules: 1 to the last slot, not the scratch slot, and slot 1 for ref only. A save may still land on another patch's `saved_slot`, as the spec says.
+22. A4, texts the spec does not give: "a slot is 1 to %d", "slot %d is the scratch slot: pick another", "no Empty slot is left from 2 up: send the slot", "a note needs text" (a note, or a note decision, without text), "a note is a proposal, finding, question or note", "a decision is approve, deny, remove or note", "a stomp is {at_s, effect, on}: %r", "start_s and seconds are 0 or more", and "name the %s device: part of its name is enough". An empty device name matches every device, so it is refused.
+23. A4, `approve` and `deny` without a version take the newest measured version. With no measure yet, they take the newest version.
+24. A4, a measure whose clip is from the other rig reads on another scale. So its `vs_reference_lu` and `deltas.vs_reference` are null, and it gets no problem 3. A listen's `vs_reference_lu` reads only on the swap rig, because Listen runs only there.
+25. A4, a WAV dropped into `di/` without a `.json` gets its numbers and `problems: []`. The spec says "Its numbers ... are worked out once". A WAV that does not read is left out of `clips`, so `state()` never fails on it.
+26. A4, ref's v1 has the label "v1 from pedal slot 1". A backup patch's v1 has "v1 as backed up".
+27. A4, fixtures. `temp_folder(test)` and `backup_folder(test)` take the test case, so their folders go away with it. `volume_gain` waits for A5, its first user. The fixture UTB is Comp, MS 1959 (hidden knob 8 at 1) and AnalogCho (off), at patch volume 109. The hooks test's own helper is now `chorus_and_amp`, so it does not clash with `lm_fixtures.utb`.
+28. A4, `StoreTest` also skips without the app extra, because it runs a `PedalWorker`.

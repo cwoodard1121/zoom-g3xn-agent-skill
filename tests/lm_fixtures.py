@@ -1,8 +1,67 @@
-"""Shared pieces for the level match tests. numpy and the daemon load inside the functions that
-need them, so a test file that imports this module still loads, and skips, without them."""
+"""Shared pieces for the level match tests: a backup folder, a gig, synthetic DIs, the UTB pedal,
+a started pedal worker and a fake sounddevice module. numpy and the daemon load inside the
+functions that need them, so a test file that imports this module still loads, and skips,
+without them."""
+import os
+import tempfile
 import time
+import types
 
-from g3xn import Pedal
+from g3xn import Patch, Pedal, audio
+from g3xn.sim import VirtualPedal
+
+RATE = 48000
+UTB = {"name": "utb", "volume": 109,
+       "chain": [{"effect": "Comp"}, {"effect": "MS 1959"}, {"effect": "AnalogCho", "on": False}]}
+AYGBMG = {"name": "AYGBMG", "volume": 106,
+          "chain": [{"effect": "Comp", "on": False}, {"effect": "MS 1959"}, {"effect": "AnalogCho", "on": False}]}
+BACKUP = {50: {"name": "DEMO", "chain": [{"effect": "TS Drive"}]},
+          106: {"name": "cant stop", "chain": [{"effect": "TS Drive"}, {"effect": "MS 1959"}]},
+          107: AYGBMG,
+          120: {"name": "OTHER", "chain": [{"effect": "FD TWNR"}]}}
+GIG = {"name": "HALOWEEN",
+       "patches": [{"song": "Are You Gonna Be My Girl", "artist": "Jet", "from_slot": 107, "slot": 107},
+                   {"song": "Can't Stop", "slot": 106},
+                   {"song": "Ghost", "from_slot": 130}]}          # slot 130 is Empty
+
+
+def temp_folder(test):
+    """A temporary folder that goes away when the test ends."""
+    tmp = tempfile.TemporaryDirectory()
+    test.addCleanup(tmp.cleanup)
+    return tmp.name
+
+
+def utb():
+    """UTB, the reference: its MS 1959's hidden ninth knob value is 1, which tone JSON loses."""
+    p = Patch.from_dict(UTB)
+    p.effect("MS 1959").slot.knobs[8] = 1
+    return p
+
+
+def backup_folder(test):
+    """A backup of 150 NNN_NAME.zptc files: DEMO in 50, UTB in 94, cant stop in 106, AYGBMG in
+    107 and OTHER in 120. Every other slot is Empty."""
+    folder = temp_folder(test)
+    for n in range(1, 151):
+        p = utb() if n == 94 else Patch.from_dict(BACKUP[n]) if n in BACKUP else Patch.blank("Empty")
+        p.save(os.path.join(folder, "%03d_%s.zptc" % (n, p.name)))
+    return folder
+
+
+def utb_pedal():
+    """A virtual G3Xn with UTB in slot 1, sitting on slot 1."""
+    return VirtualPedal({1: utb()}, current=1)
+
+
+def synthetic_di(seconds):
+    """A dry guitar stand-in: noise in 100 ms blocks at levels from -40 to -10 dBFS, scaled so
+    its peak stays under -6 dBFS."""
+    import numpy as np
+    rng = np.random.default_rng(3)
+    levels = rng.uniform(-40, -10, int(seconds * 10))
+    x = np.concatenate([rng.uniform(-1, 1, RATE // 10) * np.sqrt(3) * 10 ** (level / 20) for level in levels])
+    return x * min(1.0, 0.5 / np.max(np.abs(x)))
 
 
 def started_worker(vp):
@@ -18,3 +77,24 @@ def started_worker(vp):
         time.sleep(0.02)
     worker.stop()
     raise RuntimeError("the pedal worker did not connect to the virtual pedal")
+
+
+def fake_sd():
+    """A stand-in for the sounddevice module with no devices."""
+    class PortAudioError(Exception):
+        pass
+    apis = ({"name": "Windows WASAPI"},)
+    return types.SimpleNamespace(PortAudioError=PortAudioError,
+                                 query_hostapis=lambda index=None: apis if index is None else apis[index],
+                                 query_devices=lambda device=None, kind=None: [],
+                                 _terminate=lambda: None, _initialize=lambda: None)
+
+
+def use_fake_sd(test):
+    """Put fake_sd() in audio._sd until the test (or, given a class, the class) ends, so
+    installed() reads true and no test loads PortAudio. Returns the fake."""
+    fake, real = fake_sd(), audio._sd
+    audio._sd = lambda: fake
+    cleanup = test.addClassCleanup if isinstance(test, type) else test.addCleanup
+    cleanup(setattr, audio, "_sd", real)
+    return fake

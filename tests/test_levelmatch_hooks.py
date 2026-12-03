@@ -18,7 +18,7 @@ FULL = ("slot 5 holds 'MINE'. Ask the user before replacing it, then call again 
         "(or pick an Empty slot).")
 
 
-def utb():
+def chorus_and_amp():
     """Chorus (off) into MS 1959, with the amp's hidden ninth knob value at 1, as on UTB.
     Tone JSON loses that value."""
     p = Patch.from_dict({"name": "UTB", "chain": [{"effect": "AnalogCho", "on": False}, {"effect": "MS 1959"}]})
@@ -28,8 +28,8 @@ def utb():
 
 class HooksTest(unittest.TestCase):
     def setUp(self):
-        self.vp = VirtualPedal({1: utb(), 5: Patch.from_dict({"name": "MINE", "chain": [{"effect": "Comp"}]})},
-                               current=1)
+        mine = Patch.from_dict({"name": "MINE", "chain": [{"effect": "Comp"}]})
+        self.vp = VirtualPedal({1: chorus_and_amp(), 5: mine}, current=1)
         self.pedal = Pedal(device=self.vp).open()
         self.addCleanup(self.pedal.close)
         self.pedal.events()
@@ -47,21 +47,21 @@ class HooksTest(unittest.TestCase):
         self.assertEqual(self.pedal.events(), [{"type": "edit", "target": 0, "param": 0, "value": 1}])
 
     def test_write_patch_keeps_hidden_knobs(self):
-        self.assertEqual(service.write_patch(self.pedal, utb(), 7), {"written": "UTB", "slot": 7})
+        self.assertEqual(service.write_patch(self.pedal, chorus_and_amp(), 7), {"written": "UTB", "slot": 7})
         self.assertEqual(self.pedal.read(7).effect("MS 1959").slot.knobs[8], 1)
 
     def test_write_patch_refuses_a_full_slot_without_replace(self):
         with self.assertRaises(PedalError) as ctx:
-            service.write_patch(self.pedal, utb(), 5)
+            service.write_patch(self.pedal, chorus_and_amp(), 5)
         self.assertEqual(str(ctx.exception), FULL)
         self.assertEqual(self.pedal.read(5).name, "MINE")
-        result = service.write_patch(self.pedal, utb(), 5, replace=True)
+        result = service.write_patch(self.pedal, chorus_and_amp(), 5, replace=True)
         self.assertEqual(os.path.dirname(result["kept"]), os.path.join(self.vp.backup_root, "replaced"))
         self.assertEqual(Patch.load(result["kept"]).name, "MINE")
         self.assertEqual(self.pedal.read(5).name, "UTB")
 
     def test_effect_in_matches_like_stomp(self):
-        chain = utb().chain
+        chain = chorus_and_amp().chain
         self.assertEqual(service.effect_in(chain, "cho").name, "AnalogCho")
         self.assertEqual(service.effect_in(chain, 2).name, "MS 1959")
         with self.assertRaises(ValueError) as ctx:
@@ -72,7 +72,7 @@ class HooksTest(unittest.TestCase):
 @unittest.skipIf(daemon is None, "pip install g3xn[app] to test the pedal worker")
 class WatchTest(unittest.TestCase):
     def setUp(self):
-        self.vp = VirtualPedal({1: utb()}, current=1)
+        self.vp = VirtualPedal({1: chorus_and_amp()}, current=1)
         self.worker = lm_fixtures.started_worker(self.vp)
         self.addCleanup(self.worker.stop)
 
