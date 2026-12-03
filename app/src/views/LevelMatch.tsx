@@ -98,7 +98,7 @@ export function LevelMatch() {
   if (page === "record-all") {
     return (
       <section aria-labelledby="all-title" className="lm-all">
-        <p><a className="link-button" href="#levels/guitar">Back to Guitar in</a></p>
+        <p><a className="button" href="#levels/guitar">Back to Guitar in</a></p>
         <h1 id="all-title" className="view-title">Record all</h1>
         <p className="view-sub">A DI for every song, one after another. Guitar in the pedal, guitar volume at 9.</p>
         {guard ? (

@@ -1709,7 +1709,8 @@ a.button { text-decoration: none; }
 .lm-run-seconds { font: 400 96px/0.9 var(--readout); }
 .lm-run-phase.is-recording { color: #ff6b5f; text-shadow: 0 0 10px rgba(224, 54, 44, 0.6); }
 .lm-run .meter-bar { display: block; }
-.lm-run-next { font-size: 17px; }
+.lm-run-next { font-size: 25px; }
+.lm-run-hint { font-size: 17px; }
 .lm-run-next.is-hot { color: #ff9a8f; font-weight: 600; }
 .lm-run-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 .lm-run-buttons .button { min-height: 48px; padding: 10px 22px; font-size: 16px; }
@@ -1733,6 +1734,7 @@ a.button { text-decoration: none; }
   .lm-run-song { font-size: 24px; }
   .lm-run-phase > span:first-child { font-size: 34px; }
   .lm-run-seconds { font-size: 64px; }
+  .lm-run-next { font-size: 19px; }
   .lm-takes > li { grid-template-columns: auto minmax(0, 1fr); }
   .lm-takes > li > :nth-child(n + 3) { grid-column: 2; justify-self: start; }
   .levels { grid-template-columns: minmax(0, 1fr); gap: 26px; }

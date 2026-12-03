@@ -1,6 +1,6 @@
 // The rig, in three parts. CableBar: which cable is in, with the one button the page needs. AuxRig,
 // on the Aux in page only: how the rig is wired (one cable or two channels), the sound devices, the
-// loop's numbers, Probe, Test tone, Hi-Z gain and Calibrate with their checks. JobBar, on both pages:
+// loop's numbers, Probe, Test tone, Hi-Z gain and Calibrate with their checks. JobBar, on every Levels page:
 // the running job, the live input level while a recording or a listen runs, and Clear the scratch slot.
 import { useEffect, useState } from "react";
 import { api } from "../api";
@@ -35,6 +35,8 @@ const NO_GAIN = "calibrate with solve gain first: the playback gain is not solve
 const NO_LEVEL = "set the playback level first: measure the Hi-Z gain, or calibrate with solve gain";
 /** Jobs whose Stop keeps the work so far: a record keeps its take, Record all keeps the songs done. */
 const KEEPS: LmJobKind[] = ["record", "record_all"];
+/** In a job error that the Clear the scratch slot button answers. */
+export const CLEAR_ASK = "press Clear the scratch slot";
 /** The Record all page, inside Levels. */
 export const RECORD_ALL_HREF = "#levels/record-all";
 
@@ -295,7 +297,7 @@ export function JobBar({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatc
   const busy = job !== null;
   const level = levelmatch.level;
   // The last job found a patch g3xn did not put on the scratch slot. Clear shows only next to that error.
-  const scratchTaken = lm.last?.error?.includes("press Clear the scratch slot") ? lm.last.error : null;
+  const scratchTaken = lm.last?.error?.includes(CLEAR_ASK) ? lm.last.error : null;
   const clearScratch = async () => {
     const done = await act(() => api.lmClearScratch(), (r) =>
       r.kept ? `Scratch slot ${r.cleared} cleared. The old patch is kept in ${r.kept}.` : `Scratch slot ${r.cleared} cleared.`);

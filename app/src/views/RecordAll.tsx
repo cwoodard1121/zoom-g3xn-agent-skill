@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { api, ApiError, isRecordAll } from "../api";
 import type { LevelMatch, LmDone, LmPatchSummary, LmRecordAll, LmRecordAllJob, LmRecordAllSong } from "../api";
-import { cableWhy, LiveMeter } from "../components/LevelRig";
+import { CableBar, cableWhy, CLEAR_ASK, JobBar, LiveMeter } from "../components/LevelRig";
 import { usePedal } from "../pedal";
 
 const TAKE = { min: 1, max: 240, start: "30" }; // seconds of each take, from the first note
@@ -18,49 +18,81 @@ const hasDi = (p: LmPatchSummary) => p.steps.find((s) => s.key === "di")?.status
 const dbfs = (db: number) => `${db.toFixed(1).replace("-", "−")} dBFS`;
 const by = (song: string, artist: string) => (artist ? `${song} by ${artist}` : song);
 
-/** The last run's result, when the last job was Record all and it ended without an error. */
-function lastResult(last: LmDone | null): LmRecordAll | null {
-  return last && last.job.kind === "record_all" && last.error === null && last.result ? (last.result as LmRecordAll) : null;
-}
-
-/** The list with a "Record again" run's songs put in place of the old rows. */
+/** The list with a "Record again" run's songs put in place of the old rows. A new row with no clip
+ * (skipped, or nothing kept) leaves the patch's DI as it was, so the old recorded row stays, with the
+ * new row's problems under it. */
 function merge(old: LmRecordAll, again: LmRecordAll): LmRecordAll {
-  const songs = old.songs.map((s) => again.songs.find((n) => n.pid === s.pid) ?? s);
+  const songs = old.songs.map((s) => {
+    const n = again.songs.find((a) => a.pid === s.pid);
+    if (!n) return s;
+    return n.clip === null && s.clip !== null ? { ...s, problems: n.problems } : n;
+  });
   const added = again.songs.filter((n) => !old.songs.some((s) => s.pid === n.pid));
   return { ...old, songs: [...songs, ...added] };
 }
 
+/** Kept while the app is open, across visits to this page: the list on show, the "Record again" run it
+ * waits for (id null until the POST answers), the last job put into the list, and the two times. */
+const memo = {
+  result: null as LmRecordAll | null,
+  again: null as { pid: string; id: number | null } | null,
+  applied: "", // id and start time: job ids start again at 1 when the daemon restarts
+  take: TAKE.start,
+  lead: LEAD.start,
+};
+
+/** Put a finished Record all into the kept list, once per job. A "Record again" run goes into the
+ * list in place of its song. Null when the job was not Record all or is in the list already. */
+function absorb(last: LmDone): { again: boolean } | null {
+  const key = `${last.job.id}@${last.job.started_at}`;
+  if (last.job.kind !== "record_all" || key === memo.applied) return null;
+  memo.applied = key;
+  const a = memo.again;
+  const again = a !== null && (a.id === null || a.id === last.job.id);
+  if (again) memo.again = null;
+  if (last.error === null && last.result) {
+    const r = last.result as LmRecordAll;
+    memo.result = again && memo.result ? merge(memo.result, r) : r;
+  }
+  return { again };
+}
+
 export function RecordAll({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatch) => void }) {
-  const { act, levelmatch } = usePedal();
-  const [take, setTake] = useState(TAKE.start);
-  const [lead, setLead] = useState(LEAD.start);
+  const { levelmatch } = usePedal();
+  const [take, setTake] = useState(memo.take);
+  const [lead, setLead] = useState(memo.lead);
   const [all, setAll] = useState(false); // also record the songs that have a DI
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<LmRecordAll | null>(() => lastResult(lm.last));
+  const [pending, setPending] = useState(false); // a Start or Record again waits for the daemon's answer
+  const [result, setResult] = useState<LmRecordAll | null>(() => {
+    if (lm.last) absorb(lm.last); // a run that ended while this page was closed
+    return memo.result;
+  });
   const [showResult, setShowResult] = useState(true); // false: "Set up a new run" was pressed
-  const again = useRef<string | null>(null); // the song a "Record again" run is for
 
   const job = levelmatch.job ?? lm.job;
   const run = isRecordAll(job) ? job : null;
 
-  // A run that ends shows its result here. A "Record again" run puts its song back into the list.
+  // A run that ends shows its result here. A "Record again" run puts its song back into the list, and
+  // when it fails the list stays with the error above it.
   const seen = useRef(levelmatch.done?.n ?? 0);
   useEffect(() => {
     const done = levelmatch.done;
     if (!done || done.n <= seen.current) return;
     seen.current = done.n;
-    if (done.job.kind !== "record_all") return;
-    const pid = again.current;
-    again.current = null;
+    const took = absorb(done);
+    if (!took) return;
+    setResult(memo.result);
     if (done.error !== null) {
       if (done.error !== "stopped") setError(done.error);
-      setShowResult(false); // the songs list, with the error above it
+      if (!took.again) setShowResult(false); // the songs list, with the error above it
       return;
     }
-    const r = done.result as LmRecordAll;
-    setResult((old) => (pid && old ? merge(old, r) : r));
     setShowResult(true);
   }, [levelmatch.done]);
+
+  // A cable change answers a cable error.
+  useEffect(() => setError(null), [lm.cable]);
 
   const takeN = Number(take);
   const leadN = Number(lead);
@@ -69,33 +101,54 @@ export function RecordAll({ lm, onState }: { lm: LevelMatch; onState: (s: LevelM
     : lead.trim() === "" || !(leadN >= LEAD.min && leadN <= LEAD.max) ? `The lead-in is ${LEAD.min} to ${LEAD.max} seconds.`
     : null;
   const busyWhy = job && !run ? `Another job is running: ${job.doing || job.kind}. Wait for it to end.` : null;
+  // The cable line says what to plug in. The daemon also wants the loop probed, and on the split rig the Hi-Z gain.
   const needGuitar = cableWhy(lm.cable, "guitar"); // null on the split rig, and when the guitar is in
+  const readyWhy =
+    lm.rig.probed_at === null ? "Probe the loop first, on the Aux in page."
+    : lm.rig.setup === "split" && lm.rig.hiz_at === null ? "Measure the Hi-Z gain first, on the Aux in page."
+    : null;
+  const why = numbersWhy ?? busyWhy ?? readyWhy;
+  const blocked = why !== null || needGuitar !== null || pending;
 
   // patches null: every song in queue order. One pid: "Record again" for that song, DI or not.
   const start = async (patches: string[] | null) => {
     setError(null);
-    again.current = patches ? patches[0] : null;
+    const before = memo.again;
+    const marker = patches ? { pid: patches[0], id: null as number | null } : null;
+    memo.again = marker;
+    setPending(true);
     try {
-      await api.lmRecordAll({ seconds: takeN, lead_seconds: leadN, only_missing: patches ? false : !all, patches });
+      const started = await api.lmRecordAll({ seconds: takeN, lead_seconds: leadN, only_missing: patches ? false : !all, patches });
+      if (marker) marker.id = started.id;
     } catch (e) {
-      again.current = null;
+      memo.again = before; // no job started: a run already going keeps its marker
       setError(e instanceof ApiError ? e.message : NO_DAEMON);
-    }
-  };
-  const guitarIn = async () => {
-    const s = await act(() => api.lmRig({ cable: "guitar" }), () => "Guitar in. Guitar volume at 9.");
-    if (s) {
-      onState(s);
-      setError(null);
+    } finally {
+      setPending(false);
     }
   };
 
-  const errorNote = error && <p className="detail-note error" role="alert">{error}</p>;
-  const guitarRow = needGuitar && (
+  // JobBar shows the scratch slot error with its Clear button, so the note leaves that one out.
+  const errorNote = error && !error.includes(CLEAR_ASK) && <p className="detail-note error" role="alert">{error}</p>;
+  const times = (
     <div className="lm-row">
-      <p className="lm-hint">The guitar goes in the pedal for Record all. Plug it in, then press Guitar in.</p>
-      <button className="button primary" disabled={job !== null} onClick={guitarIn}>Guitar in</button>
+      <label className="field">
+        <span>Take length (s)</span>
+        <input type="number" min={TAKE.min} max={TAKE.max} step={1} value={take}
+          onChange={(e) => setTake((memo.take = e.target.value))} />
+      </label>
+      <label className="field">
+        <span>Lead-in (s)</span>
+        <input type="number" min={LEAD.min} max={LEAD.max} step={1} value={lead}
+          onChange={(e) => setLead((memo.lead = e.target.value))} />
+      </label>
     </div>
+  );
+  const rigRows = (
+    <>
+      <CableBar lm={lm} need="guitar" onState={onState} />
+      <JobBar lm={lm} onState={onState} />
+    </>
   );
 
   if (run) return <Running run={run} />;
@@ -104,15 +157,17 @@ export function RecordAll({ lm, onState }: { lm: LevelMatch; onState: (s: LevelM
     return (
       <Done
         result={result}
-        againWhy={numbersWhy ?? busyWhy}
+        againWhy={why}
+        againDisabled={blocked}
         onAgain={(pid) => start([pid])}
         onNew={() => {
           setShowResult(false);
           setError(null);
         }}
       >
+        {rigRows}
         {errorNote}
-        {guitarRow}
+        {times}
       </Done>
     );
   }
@@ -122,7 +177,11 @@ export function RecordAll({ lm, onState }: { lm: LevelMatch; onState: (s: LevelM
   const picked = all ? songs : songs.filter((p) => !hasDi(p));
 
   if (songs.length === 0) {
-    return <p className="empty">There are no songs yet. Build the queue on the Levels page first.</p>;
+    return (
+      <p className="empty">
+        There are no songs yet. Build the queue on the <a href="#levels/guitar">Guitar in</a> page first.
+      </p>
+    );
   }
 
   return (
@@ -151,29 +210,15 @@ export function RecordAll({ lm, onState }: { lm: LevelMatch; onState: (s: LevelM
         </label>
       )}
 
-      <div className="lm-row">
-        <label className="field">
-          <span>Take length (s)</span>
-          <input type="number" min={TAKE.min} max={TAKE.max} step={1} value={take} onChange={(e) => setTake(e.target.value)} />
-        </label>
-        <label className="field">
-          <span>Lead-in (s)</span>
-          <input type="number" min={LEAD.min} max={LEAD.max} step={1} value={lead} onChange={(e) => setLead(e.target.value)} />
-        </label>
-      </div>
+      {times}
       <p className="lm-hint">
         For each song the lead-in counts down first. The take then starts at your first note and runs for the take length.
       </p>
-      {numbersWhy && <p className="lm-hint">{numbersWhy}</p>}
-      {busyWhy && <p className="lm-hint">{busyWhy}</p>}
+      {why && <p className="lm-hint">{why}</p>}
+      {rigRows}
       {errorNote}
-      {guitarRow}
       <div className="lm-run-buttons">
-        <button
-          className="button primary"
-          disabled={picked.length === 0 || numbersWhy !== null || busyWhy !== null}
-          onClick={() => start(null)}
-        >
+        <button className="button primary" disabled={picked.length === 0 || blocked} onClick={() => start(null)}>
           Start: record {picked.length} {picked.length === 1 ? "song" : "songs"}
         </button>
       </div>
@@ -201,7 +246,7 @@ function Running({ run }: { run: LmRecordAllJob }) {
           <span className="lm-run-seconds">{Math.ceil(run.seconds_left)}</span>
           <span className="visually-hidden"> seconds</span>
         </p>
-        {waiting && <p className="lm-run-next">The take starts at your first note.</p>}
+        {waiting && <p className="lm-run-hint">The take starts at your first note.</p>}
         {run.phase === "recording" && levelmatch.level && <LiveMeter level={levelmatch.level} />}
         <span className="meter-bar" aria-hidden="true">
           {run.progress !== null && <span style={{ width: `${Math.min(run.progress, 1) * 100}%` }} />}
@@ -230,7 +275,7 @@ function Running({ run }: { run: LmRecordAllJob }) {
         >
           {redo ?? "Record again"}
         </button>
-        <button className="button danger" onClick={() => act(() => api.lmStop(true), () => "Stopped. The songs done keep their DI.")}>
+        <button className="button danger" onClick={() => act(() => api.lmStop(true))}>
           Stop
         </button>
       </div>
@@ -247,9 +292,10 @@ function Running({ run }: { run: LmRecordAllJob }) {
 }
 
 /** A finished run: the counts and every song, each with Record again. */
-function Done({ result, againWhy, onAgain, onNew, children }: {
+function Done({ result, againWhy, againDisabled, onAgain, onNew, children }: {
   result: LmRecordAll;
   againWhy: string | null;
+  againDisabled: boolean;
   onAgain: (pid: string) => void;
   onNew: () => void;
   children: ReactNode;
@@ -269,7 +315,7 @@ function Done({ result, againWhy, onAgain, onNew, children }: {
       </div>
       {children}
       {againWhy && <p className="lm-hint">Record again: {againWhy}</p>}
-      <SongList songs={songs} onAgain={onAgain} againDisabled={againWhy !== null} />
+      <SongList songs={songs} onAgain={onAgain} againDisabled={againDisabled} />
       <div className="lm-run-buttons">
         <button className="button primary" onClick={onNew}>Set up a new run</button>
       </div>
