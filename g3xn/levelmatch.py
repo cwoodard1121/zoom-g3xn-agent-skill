@@ -70,7 +70,10 @@ SILENCE_SECONDS = 3.0
 BACK_DB = 20.0              # a chirp came back when its return peaks this far over the noise
 SNR_DB = 30.0               # the Hi-Z gain's snr check
 SAME_DB = 0.5               # the gain, level and dial checks
-SAME_MS = 1.0               # the delay check
+SAME_MS = 10.0              # the delay check: each chirp opens its own duplex stream across two sound cards,
+                            # and each stream starts up to ~6 ms apart (measured on the real rig 2026-12-03).
+                            # Every take is lined up on its own, so that skew moves no number. A second path
+                            # into the loop shows up in the echo check.
 ECHO_DB = -30.0
 MARKER_DB = 0.2
 MUTE_DB = -40.0
