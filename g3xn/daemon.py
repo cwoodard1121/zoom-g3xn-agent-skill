@@ -1614,17 +1614,17 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
             return JSONResponse({"error": str(err)}, status_code=404)
         return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
-    @app.api_route("/api/levelmatch/patches/{pid}/versions/{n}/take", methods=["GET", "HEAD"], tags=["levelmatch"])
+    @app.get("/api/levelmatch/patches/{pid}/versions/{n}/take", tags=["levelmatch"])
     async def lm_version_take(pid: str, n: int):
         """The take version n's measure recorded through the pedal."""
         return await asyncio.to_thread(lm_audio, lambda: levelmatch.take_file(pid, version=n))
 
-    @app.api_route("/api/levelmatch/patches/{pid}/listens/{n}/take", methods=["GET", "HEAD"], tags=["levelmatch"])
+    @app.get("/api/levelmatch/patches/{pid}/listens/{n}/take", tags=["levelmatch"])
     async def lm_listen_take(pid: str, n: int):
         """The take of listen n: Cameron playing live through a version."""
         return await asyncio.to_thread(lm_audio, lambda: levelmatch.take_file(pid, listen=n))
 
-    @app.api_route("/api/levelmatch/patches/{pid}/di", methods=["GET", "HEAD"], tags=["levelmatch"])
+    @app.get("/api/levelmatch/patches/{pid}/di", tags=["levelmatch"])
     async def lm_di(pid: str):
         """The patch's DI clip, the whole of it: the dry guitar before the pedal."""
         return await asyncio.to_thread(lm_audio, levelmatch.di_file, pid)
