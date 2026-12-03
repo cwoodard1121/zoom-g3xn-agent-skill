@@ -11,6 +11,7 @@ import os
 import threading
 import time
 import unittest
+from unittest import mock
 
 import lm_fixtures
 from lm_fixtures import GIG, RATE
@@ -1030,6 +1031,28 @@ class EngineTest(unittest.TestCase):
         self.assertIn("cant-stop", self.clips())
         self.lm.stop()
         self.assertTrue(self.result(job)["stopped"])
+
+    def test_record_all_redo_while_a_phone_plays_the_di(self):
+        self.probe_first()
+        job = self.lm.record_all(seconds=1, lead_seconds=1.5, patches=["p107", "p106"])
+        self.wait_phase("p106", "lead")
+        first = self.lm.patch("p107")["clip"]
+        wav = os.path.join(self.folder, "di", first + ".wav")
+        real_remove = os.remove
+
+        def held(path, *args, **kwargs):                           # Windows: a reader holds the DI open
+            if os.path.abspath(path) == os.path.abspath(wav):
+                raise PermissionError(32, "The process cannot access the file", path)
+            return real_remove(path, *args, **kwargs)
+
+        with open(wav, "rb"), mock.patch("g3xn.levelmatch.os.remove", side_effect=held):
+            self.lm.record_all_redo()                              # in p106's lead: p107 again
+            self.wait_phase("p107", "lead")
+            self.assertIsNone(self.lm.patch("p107")["clip"])
+            done = self.result(job)
+        self.assertEqual([(s["pid"], s["clip"]) for s in done["songs"]],
+                         [("p107", "are-you-gonna-be-my-girl-2"), ("p106", "can-t-stop")])
+        self.assertEqual(self.clips()[first]["song"], "Are You Gonna Be My Girl")   # left whole, with its .json
 
     def test_record_all_logs_the_marker(self):
         self.probe_first()

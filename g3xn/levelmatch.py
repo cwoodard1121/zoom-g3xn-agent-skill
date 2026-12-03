@@ -1403,12 +1403,21 @@ class LevelMatch:
         return row
 
     def _discard(self, row):
-        """Undo a finished row for a redo: delete the clip it kept, and give its patch the DI fields it had."""
+        """Undo a finished row for a redo: delete the clip it kept, and give its patch the DI fields it had.
+        A WAV that Windows won't delete stays a whole clip, its .json kept: a phone playing that DI holds it
+        open, and the redo must go on. The new take then gets the next free clip name."""
         if row["clip"] is None:
             return
-        for ext in (".wav", ".json"):
+        wav = self._path("di", row["clip"] + ".wav")
+        try:
+            os.remove(wav)
+        except FileNotFoundError:
+            pass
+        except OSError as err:
+            log.warning("the redo left the clip %s in place: %s", row["clip"], err)
+        if not os.path.exists(wav):
             with contextlib.suppress(FileNotFoundError):
-                os.remove(self._path("di", row["clip"] + ext))
+                os.remove(wav[:-4] + ".json")
         with self._lock:
             self._find(row["pid"]).update(row["before"])
             self._changed(None, row["pid"])
