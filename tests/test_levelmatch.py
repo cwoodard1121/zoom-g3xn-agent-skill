@@ -1637,6 +1637,20 @@ class EngineTest(unittest.TestCase):
         self.assertEqual([self.rig()[k] for k in ("gain_at", "calibrated_at")], [None, None])
         self.assertAlmostEqual(self.rig()["playback_gain_db"], -6.02, delta=0.1)
 
+    def test_split_gain_solve_steps_down_when_its_first_pass_clips(self):
+        # Both channels at +12 dB. The take already carries the Hi-Z boost, so playing it at 0 dB through the
+        # pedal channel boosts it twice and clips. The solve plays the first pass again 12 dB lower.
+        self.hiz = lambda x: x * 4 * self.dial
+        self.guitar = self.guitar / 4
+        self.process = self.gain(12.0)
+        self.lm.set_rig(setup="split")
+        self.assertTrue(self.result(self.lm.probe())["passed"])
+        self.record("b")
+        calibration = self.result(self.lm.calibrate())
+        self.assertTrue(calibration["passed"], calibration["checks"])
+        self.assertAlmostEqual(calibration["playback_gain_db"], -12.0, delta=0.1)
+        self.assertIsNotNone(self.rig()["gain_at"])
+
     def test_split_gain_solve_again_after_the_knob_moves(self):
         self.split_by_gain()
         self.dial = 10 ** (-3 / 20)                                 # a monitor knob moves

@@ -109,7 +109,8 @@ SAY_CABLE = "say which cable is in first: Guitar in or Aux in"
 GUITAR_IS_IN = "the guitar is plugged in: put the aux cable in the pedal input, then press Aux in"
 AUX_IS_IN = "the aux cable is plugged in: plug the guitar into the pedal, then press Guitar in"
 PROBE_FIRST = "probe the loop first: the %s is not checked yet"
-NO_LEVEL = "set the playback level first: measure the Hi-Z gain, or calibrate with solve gain"
+SPLIT_STEPS, SPLIT_STEP_DB = 3, 12.0   # a split gain solve's first pass that clips plays again this much lower
+NO_LEVEL ="set the playback level first: measure the Hi-Z gain, or calibrate with solve gain"
 HIZ_SWAP = "the Hi-Z gain is for the split rig: switch the rig to two channels"
 LISTEN_SPLIT = "Listen needs the guitar in the pedal: switch the rig to one cable"
 SPLIT_PATCH = "the split rig records a DI for one patch: send patch"
@@ -934,6 +935,15 @@ class LevelMatch:
             if solve == "gain":
                 rec = self._play(job, loop, sent, "playing %s to solve the gain" % name)[0]
                 _whole(loop, "calibrate")
+                # Split: the take already carries the Hi-Z boost, so a first pass at the old gain goes through the
+                # pedal channel's boost too and can clip. Play it again 12 dB lower, at most three times.
+                for _ in range(SPLIT_STEPS if split else 0):
+                    if not sound.clipped(rec):
+                        break
+                    gain -= SPLIT_STEP_DB
+                    sent = _gained(di, gain + c)
+                    rec = self._play(job, loop, sent, "playing %s %.0f dB lower: it clipped" % (name, SPLIT_STEP_DB))[0]
+                    _whole(loop, "calibrate")
                 clipped += sound.clipped(rec)
                 gain = _r2(gain + c - (sound.rms_db(_line_up(sent, rec)[0]) - sound.rms_db(di)))
                 _gain_in_range(gain - clip["offset_db"], "the return")
