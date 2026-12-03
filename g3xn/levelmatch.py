@@ -91,6 +91,7 @@ ALIGN_SECONDS = 20.0        # a take lines up on this much of its start
 LEVEL_EVERY, JOB_EVERY = 0.25, 0.5      # at most 4 level events and 2 job events a second
 MAX_LISTEN = 240
 STOP_SECONDS = 5
+RAISED = {"probe": "delay", "hiz": "gain", "calibrate": "level"}  # the failed check a job that raised keeps
 COLOURS = ((90, 200, 240), (240, 140, 60), (200, 110, 230), (110, 220, 140), (240, 90, 120))
 DI_COLOUR, REF_COLOUR = (160, 160, 160), (240, 200, 60)
 
@@ -133,6 +134,8 @@ HEAVY = "heavy squash: it evens playing out by %.1f to 1"
 NO_BASELINE = "calibrate first: there is no Empty baseline for the squash"
 LATE = "%s %s landed %.2f s late"
 CHANGED_TAKE = "the scratch slot changed during the take: measure again"
+GAIN_RANGE = ("%s comes back %+.0f dB from the DI, past the 20 dB the playback gain makes up: turn that mixer "
+              "channel %s, then try again")
 
 
 def fresh_rig():
@@ -392,7 +395,8 @@ class LevelMatch:
                     raise ValueError("name the %s device: part of its name is enough" % key)
 
             if setup is not None and setup != rig["setup"]:
-                rig.update(setup=setup, calibrated_at=None, probed_at=None, offset_db=0.0)
+                rig.update(setup=setup, calibrated_at=None, probed_at=None, offset_db=0.0,
+                           checks=[c for c in rig["checks"] if c["kind"] not in ("probe", "calibrate")])
                 self._cable = None
                 if split and rig["hiz_at"] is not None:
                     rig["playback_gain_db"] = -rig["hiz_gain_db"]
@@ -658,8 +662,10 @@ class LevelMatch:
             if split and rig["hiz_at"] is None:
                 raise PedalError(NO_HIZ)
             p = self._find(pid) if pid else None
+            stored = None
             if split:
-                patch = self._version_patch(pid, self._split_version(p))
+                stored = self._version_patch(pid, self._split_version(p))
+                patch = stored.copy()
                 patch.volume = 0
             else:
                 patch = self._di_patch()
@@ -668,7 +674,7 @@ class LevelMatch:
         gate = audio.TakeGate(min_seconds=min_seconds, quiet_seconds=quiet_seconds, max_seconds=max_seconds)
         return self._start("record", pid, "di", self._loop(),
                            lambda job, loop: self._record(job, loop, gate, clip, pid, patch,
-                                                          dict(song=song, setup=setup, offset_db=offset_db)))
+                                                          dict(song=song, setup=setup, offset_db=offset_db), stored))
 
     def measure(self, pid, version=None, from_version=None, changes=None, volume=None, tone=None, why="",
                 start_s=None, seconds=None, source="app"):
@@ -773,8 +779,7 @@ class LevelMatch:
         passed = all(c["passed"] for c in checks)
         now = time.time()
         with self._lock:
-            if passed:
-                self.session["rig"]["probed_at"] = now
+            self.session["rig"]["probed_at"] = now if passed else None     # a failed probe locks Record again
             self._checked("probe", checks, now)
             self._changed(None)
         return {"delay_ms": delay_ms, "noise_db": noise_db, "hum": sound.tones(silence),
@@ -787,12 +792,16 @@ class LevelMatch:
         from . import sound
         self._progress(job, "muting the pedal")
         self._push(self._empty(0), "the Empty patch at patch volume 0 for the Hi-Z gain")
-        noise_db = sound.rms_db(self._silence(job, loop))
-        played = self._chirps(job, loop, noise_db, "through the Hi-Z channel")
+        try:
+            noise_db = sound.rms_db(self._silence(job, loop))
+            played = self._chirps(job, loop, noise_db, "through the Hi-Z channel")
+        finally:
+            self._push(self._empty(100), "the Empty patch back at patch volume 100", only_on_scratch=True)
         back = [(level, lag) for level, lag in played if level["snr_db"] >= BACK_DB]
         if not back:
             raise ValueError(NOTHING_HIZ)
         gain_db = _r2(np.median([level["gain_db"] for level, _ in back]))
+        _gain_in_range(-gain_db, "the Hi-Z channel")
         top = played[-1][0]["snr_db"]
         checks = [_gain_check("hiz", [level["gain_db"] for level, _ in back]),
                   _clip_check("hiz", sum(level["clipped"] for level, _ in played)),
@@ -806,7 +815,7 @@ class LevelMatch:
             if passed:
                 moved = rig["hiz_gain_db"] is not None and abs(gain_db - rig["hiz_gain_db"]) > SAME_DB
                 rig.update(hiz_gain_db=gain_db, playback_gain_db=-gain_db, hiz_at=now, calibrated_at=None,
-                           loop_db=None, dial_at=None)
+                           loop_db=None, dial_at=None, probed_at=None)     # the aux moves back: probe again
                 if moved:
                     self._flag("split", lambda at: at < now)
             self._checked("hiz", checks, now)
@@ -830,6 +839,7 @@ class LevelMatch:
                 rec = self._play(job, loop, sent, "playing %s to solve the gain" % name)[0]
                 clipped += sound.clipped(rec)
                 gain = _r2(gain + c - (sound.rms_db(_line_up(sent, rec)[0]) - sound.rms_db(di)))
+                _gain_in_range(gain - clip["offset_db"], "the return")
                 c, sent = 0.0, _gained(di, gain)
             half = len(di) / RATE / 2
             rec, landed, _ = self._play(job, loop, sent, "playing %s through the %s" % (
@@ -874,6 +884,10 @@ class LevelMatch:
         eq_path = self._path("plots", "calibrate-eq.png")
         base = sound.spectrum(di)
         sound.eq_picture(eq_path, [(base, DI_COLOUR), (_shift(sound.spectrum(take), _power_db(base)), COLOURS[0])])
+        if solve == "gain":
+            # Keep the DI scale the clips and the stored measures are on: a clip recorded at offset c plays at
+            # gain + c, so the solved gain less c is the playback gain, and c is the recorder offset now.
+            gain, offset = _r2(gain - clip["offset_db"]), clip["offset_db"]
         result = {"clip": name, "solve": solve, "playback_gain_db": gain, "offset_db": offset,
                   "delay_ms": _r2(lag / RATE * 1000), "baseline_slope": squash["slope"] if squash else None,
                   "null_db": null, "marker_db": marker_db, "response": response, "checks": checks, "passed": passed,
@@ -881,28 +895,31 @@ class LevelMatch:
         now = time.time()
         with self._lock:
             live = self.session["rig"]
-            if solve == "gain" and clip["offset_db"]:
-                for other in self._clips():
-                    if other["setup"] == "swap":
-                        self._update_clip(other["name"], offset_db=_r2(other["offset_db"] - clip["offset_db"]))
-            if solve == "offset" and not split and abs(offset - live["offset_db"]) > SAME_DB:
-                previous = live["calibrated_at"]
-                self._flag("swap", lambda at: at > previous)
-            live.update(playback_gain_db=gain, offset_db=offset, delay_ms=result["delay_ms"],
-                        baseline_slope=result["baseline_slope"], calibrated_at=now)
-            if split and live["loop_db"] is None and passed:
-                live.update(loop_db=_r2(loop_gain), dial_at=now)
+            if passed:                   # a failed calibrate keeps the last good numbers, and only its checks
+                if solve == "offset" and not split and abs(offset - live["offset_db"]) > SAME_DB:
+                    previous = live["calibrated_at"]
+                    self._flag("swap", lambda at: at > previous)
+                live.update(playback_gain_db=gain, offset_db=offset, delay_ms=result["delay_ms"],
+                            baseline_slope=result["baseline_slope"], calibrated_at=now)
+                if split and live["loop_db"] is None:
+                    live.update(loop_db=_r2(loop_gain), dial_at=now)
             self._checked("calibrate", checks, now)
             self._changed(None)
         return result
 
-    def _record(self, job, loop, gate, name, pid, patch, info):
+    def _record(self, job, loop, gate, name, pid, patch, info, stored=None):
+        """stored: the split rig's version as stored, which goes back on the scratch slot at its own volume
+        once the take ends, so the pedal never stays muted."""
         self._progress(job, "putting %s on the scratch slot" % patch.name)
         self._push(patch, "%s, to record the DI %s" % (patch.name, name))
-        self._halted()
-        marks = _Marks(patch, self.model.scratch, info["setup"] == "split")
-        self.gate = gate
-        self._take(job, loop, gate, marks)
+        try:
+            self._halted()
+            marks = _Marks(patch, self.model.scratch, info["setup"] == "split")
+            self.gate = gate
+            self._take(job, loop, gate, marks)
+        finally:
+            if stored is not None:
+                self._push(stored, "%s at its own volume again" % stored.name, only_on_scratch=True)
         if self._halt.is_set() and not self._keep:
             raise _Stopped()
         take, cut, problems = gate.take(), marks.cut, []
@@ -1068,6 +1085,8 @@ class LevelMatch:
         finally:
             loop.close()
         with self._lock:
+            if error and error != "stopped" and job["kind"] in RAISED:
+                self._raised(job["kind"], error)
             self._job = self._step = None
             self._last = {"job": dict(job, doing="", progress=1), "result": result, "error": error}
             self._emit("job", job=None)
@@ -1314,6 +1333,15 @@ class LevelMatch:
                 rig["dial_at"] = now
             elif c["name"] == "dial":
                 self._dial_failed()
+
+    def _raised(self, kind, error):
+        """A probe, Hi-Z gain or calibrate that ended with an error: its checks become one failed check that
+        says why, so the rig bar never shows an older pass. A probe that did not pass clears probed_at, so
+        Record waits for a probe that passes. Hold the lock."""
+        self._checked(kind, [_check(kind, RAISED[kind], False, "", error)], time.time())
+        if kind == "probe":
+            self.session["rig"]["probed_at"] = None
+        self._changed(None)
 
     def _dial_failed(self):
         """A failed dial check: Measure waits for a passed calibrate, Record for a passed probe, and every
@@ -1741,6 +1769,15 @@ def _gained(x, gain_db):
     if peak > audio.HOT:
         raise ValueError(audio.TOO_HOT % (20 * np.log10(peak)))
     return y
+
+
+def _gain_in_range(gain_db, what):
+    """A solved playback gain the loop can use: ValueError in plain words when it is past MAX_GAIN_DB either way,
+    because a monitor send or channel gain sits far from where the loop needs it."""
+    if gain_db > MAX_GAIN_DB:
+        raise ValueError(GAIN_RANGE % (what, -gain_db, "up"))
+    if gain_db < -MAX_GAIN_DB:
+        raise ValueError(GAIN_RANGE % (what, -gain_db, "down"))
 
 
 def _line_up(sent, rec):

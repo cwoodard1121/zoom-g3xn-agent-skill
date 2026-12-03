@@ -148,7 +148,7 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
     : rig.probed_at === null ? "Probe the loop first: Aux in, then Probe." : cableWhy(lm.cable, "guitar");
   const measureWhy =
     cableWhy(lm.cable, "aux") ??
-    (rig.calibrated_at === null ? "calibrate the loop first (aux in, the DI patch)"
+    (patch.steps.find((s) => s.key === "calibrate")?.status !== "done" ? "calibrate the loop first (aux in, the DI patch)"
       : !clip ? `${patch.name} has no DI yet: record one with the guitar in`
       : clip.setup !== rig.setup ? `${clip.name} was recorded on the ${clip.setup} rig: record it again, or switch the rig back`
       : clip.clipped > 0 ? `${clip.name} clipped while it was recorded: record it again`

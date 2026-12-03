@@ -25,7 +25,12 @@ const NO_HIZ = "measure the Hi-Z gain first";
 
 /** A dB number with its sign, and a true minus. */
 export const signed = (x: number, digits = 1) => `${x < 0 ? "−" : "+"}${Math.abs(x).toFixed(digits)}`;
-export const clock = (t: number) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+/** A time as hour and minute, with the day in front when it is not today. */
+export const clock = (t: number) => {
+  const at = new Date(t * 1000);
+  const time = at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString(undefined, { day: "numeric", month: "short" })} ${time}`;
+};
 
 /** Why the cable stops an action that needs `need` in the pedal input, in the daemon's words.
  * Null when that cable is in, and on the split rig, which has no cable to move. */
@@ -79,6 +84,8 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
   const probe = lm.last?.job.kind === "probe" && lm.last.error === null && lm.last.result ? (lm.last.result as LmProbe) : null;
   const probeDb = probe && (split ? probe.mute_db : probe.marker_db);
   const level = levelmatch.level;
+  // The last calibrate failed: Play through waits for one that passes, whatever calibrated_at says.
+  const calibrateFailed = rig.checks.some((c) => c.kind === "calibrate" && !c.passed);
 
   return (
     <section className="lm-rig" aria-labelledby="rig-title">
@@ -153,7 +160,9 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
         <li className="vfd">delay {rig.delay_ms === null ? "–" : `${rig.delay_ms.toFixed(1)} ms`}</li>
         <li className="vfd">Empty baseline {rig.baseline_slope === null ? "–" : rig.baseline_slope.toFixed(2)}</li>
         <li className="vfd">{rig.probed_at === null ? "not probed" : `probed ${clock(rig.probed_at)}`}</li>
-        <li className="vfd">{rig.calibrated_at === null ? "not calibrated" : `calibrated ${clock(rig.calibrated_at)}`}</li>
+        <li className="vfd">
+          {calibrateFailed ? "calibrate failed" : rig.calibrated_at === null ? "not calibrated" : `calibrated ${clock(rig.calibrated_at)}`}
+        </li>
         {probe && (
           <li className="vfd">
             {split ? "mute" : "marker"} {probeDb === null ? "–" : `${signed(probeDb, split ? 1 : 2)} dB`}
