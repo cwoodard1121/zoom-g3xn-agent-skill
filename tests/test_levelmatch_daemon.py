@@ -344,6 +344,50 @@ class NoSoundTest(Calls, unittest.TestCase):
 
 @unittest.skipUnless(HAVE_NUMPY, "level match needs numpy: pip install g3xn[levelmatch]")
 @unittest.skipIf(start_in_thread is None, "pip install g3xn[app] to test the daemon")
+class FootswitchBusyTest(Calls, unittest.TestCase):
+    """A MIDI footswitch bound to a pedal action does nothing while a level match job plays: a patch switch
+    mid-probe would play the chirps through a real patch."""
+
+    def setUp(self):
+        from test_daemon import FakeController
+        lm_fixtures.use_fake_sd(self)
+        self.opened = {}
+
+        def open_input(name, callback):
+            self.opened[name] = FakeController(name, callback)
+            return self.opened[name]
+        backup, self.vp, guitar = lm_fixtures.backup_folder(self), lm_fixtures.utb_pedal(), lm_fixtures.synthetic_di(30)
+        folder = lm_fixtures.temp_folder(self)
+        self.url, stop = start_daemon(self.vp, levelmatch_folder=folder, footswitches=Footswitches(
+            list_inputs=lambda: ["Foot Controller"], open_input=open_input),
+            sound=lambda o, i: SimLoop(self.vp, process=lm_fixtures.volume_gain, guitar=guitar))
+        self.addCleanup(stop)
+        build_queue(self.url, backup)
+
+    def test_a_footswitch_waits_while_a_job_plays(self):
+        self.ok("PUT", "/api/midi/inputs", {"inputs": ["Foot Controller"]})
+        self.ok("POST", "/api/midi/bindings", {"message": {"type": "control_change", "control": 80},
+                                               "action": {"do": "select", "slot": 2}})
+        self.cable("guitar")
+        listen = self.ok("POST", LM + "/patches/p107/listen", {"seconds": 60})
+        self.addCleanup(lambda: (self.ok("POST", LM + "/job/stop", {"keep": False}), self.finish(listen)))
+        deadline = time.time() + 10
+        while self.vp.current != 150 and time.time() < deadline:
+            time.sleep(0.02)
+        with ws_connect("ws://127.0.0.1:%d/api/events" % int(self.url.rsplit(":", 1)[1])) as ws:
+            self.opened["Foot Controller"].press("control_change", control=80, value=127)
+            said = None
+            while said is None:
+                ev = json.loads(ws.recv(timeout=5))
+                if ev["type"] == "footswitch" and "error" in ev:
+                    said = ev["error"]
+        self.assertEqual(said, BUSY)
+        time.sleep(0.3)
+        self.assertEqual(self.vp.current, 150)
+
+
+@unittest.skipUnless(HAVE_NUMPY, "level match needs numpy: pip install g3xn[levelmatch]")
+@unittest.skipIf(start_in_thread is None, "pip install g3xn[app] to test the daemon")
 class BusyRoutesTest(Calls, unittest.TestCase):
     """While a listen runs, every route that changes what the pedal plays waits with 409 busy."""
 
@@ -384,6 +428,7 @@ class BusyRoutesTest(Calls, unittest.TestCase):
 
     def test_backup_restore_waits(self):
         self.refused("POST", "/api/backups/restore", {"backup": "any", "slot": 2}, 409, BUSY)
+        self.refused("POST", "/api/backup", {}, 409, BUSY)       # 150 slot reads would hold the pedal worker
 
     def test_stomp_and_release_wait(self):
         self.refused("POST", "/api/stomp", {"effect": 1, "on": True}, 409, BUSY)

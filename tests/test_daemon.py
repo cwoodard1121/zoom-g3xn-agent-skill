@@ -456,5 +456,40 @@ class FootswitchTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/midi")["listening"], [])
 
 
+
+@unittest.skipIf(start_in_thread is None, "pip install g3xn[app] to test the daemon")
+class UiFilesTest(unittest.TestCase):
+    """The daemon serves app/dist. The Electron window kept a cached index.html after a rebuild (rig event F,
+    2026-12-03), so every page answers no-cache. The hashed files under assets/ stay cacheable."""
+
+    def setUp(self):
+        import os
+        import tempfile
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from g3xn.daemon import UiFiles
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        os.makedirs(os.path.join(folder.name, "assets"))
+        for name, text in (("index.html", "<!doctype html>"), ("assets/index-abc123.js", "1")):
+            with open(os.path.join(folder.name, name), "w") as f:
+                f.write(text)
+        app = FastAPI()
+        app.mount("/", UiFiles(directory=folder.name, html=True), name="ui")
+        self.client = TestClient(app)
+
+    def test_pages_are_never_reused_without_asking(self):
+        for path in ("/", "/index.html"):
+            r = self.client.get(path)
+            self.assertEqual((r.status_code, r.headers.get("cache-control")), (200, "no-cache"), path)
+            again = self.client.get(path, headers={"if-none-match": r.headers["etag"]})
+            self.assertEqual((again.status_code, again.headers.get("cache-control")), (304, "no-cache"), path)
+
+    def test_hashed_assets_keep_the_default(self):
+        r = self.client.get("/assets/index-abc123.js")
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(r.headers.get("cache-control"))
+
+
 if __name__ == "__main__":
     unittest.main()

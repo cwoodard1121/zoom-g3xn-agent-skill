@@ -710,7 +710,9 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
 
     @app.post("/api/backup", tags=["pedal"])
     async def backup(req: BackupRequest = BackupRequest()):
-        """Copy every slot to .zptc files (default ~/g3xn-backups/<timestamp>)."""
+        """Copy every slot to .zptc files (default ~/g3xn-backups/<timestamp>). Refused while a level match job
+        plays: 150 slot reads hold the pedal worker, and the job's stomps and record watcher wait on it."""
+        _refuse_if_lm_busy()
         return await run("backing up every patch", lambda p: service.backup(p, req.folder))
 
     # --- patches ---
@@ -1248,6 +1250,10 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
         if action["do"] == "talk":
             talk.press() if pressed else talk.release()
             return
+        kind = levelmatch.busy()
+        if kind:                # nothing else may change what the pedal plays during a level match job
+            hub.emit({"type": "footswitch", "error": LM_BUSY % kind})
+            return
         job = worker.submit(action["do"].replace("_", " "), lambda p: footswitch_job(p, action))
         job.add_done_callback(footswitch_done)
 
@@ -1601,9 +1607,21 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
             hub.clients.discard(q)
 
     if os.path.isdir(UI_DIR):
-        app.mount("/", StaticFiles(directory=UI_DIR, html=True), name="ui")
+        app.mount("/", UiFiles(directory=UI_DIR, html=True), name="ui")
 
     return app
+
+
+class UiFiles(StaticFiles):
+    """app/dist as the daemon serves it. index.html (and every page outside assets/) answers Cache-Control:
+    no-cache, so the Electron window asks again after npm run build and never keeps an old screen. The files
+    under assets/ carry a hash in their names, so they keep the default."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if not path.replace("\\", "/").startswith("assets/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def start_in_thread(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, gigs_folder=None,
