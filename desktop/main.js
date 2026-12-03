@@ -119,7 +119,7 @@ function desktopNotices() {
   const say = (process.env.G3XN_NOTIFY || "").trim().toLowerCase();
   if (["off", "0", "false", "no", "none", "phone"].includes(say)) return false;
   try {
-    return JSON.parse(fs.readFileSync(path.join(HOME, "notify.json"), "utf8").replace(/^﻿/, "")).desktop !== false;
+    return JSON.parse(fs.readFileSync(path.join(HOME, "notify.json"), "utf8").replace(/^\uFEFF/, "")).desktop !== false;
   } catch {
     return true;
   }

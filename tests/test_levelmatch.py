@@ -868,6 +868,42 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.lm.patch("p107")["clip"], "are-you-gonna-be-my-girl")
         self.assertIn("are-you-gonna-be-my-girl", self.clips())
 
+    def test_record_all_redo_puts_the_old_di_back(self):
+        self.probe_first()
+        self.record("cant-stop", pid="p106")
+        before = {k: self.lm.patch("p106")[k] for k in ("clip", "start_s", "seconds", "stomps")}
+        job = self.lm.record_all(seconds=1, lead_seconds=1.5, only_missing=False, patches=["p106", "p120"])
+        self.wait_phase("p120", "lead")
+        self.assertEqual(self.lm.patch("p106")["clip"], "can-t-stop")
+        self.lm.record_all_redo()                                  # in p120's lead: p106 again
+        self.wait_phase("p106", "lead")
+        self.assertEqual({k: self.lm.patch("p106")[k] for k in before}, before)
+        self.assertNotIn("can-t-stop", self.clips())
+        self.assertIn("cant-stop", self.clips())
+        self.lm.stop()
+        self.assertTrue(self.result(job)["stopped"])
+
+    def test_record_all_logs_the_marker(self):
+        self.probe_first()
+        self.speed, self.guitar = 1, lm_fixtures.synthetic_di(3)
+        job = self.lm.record_all(seconds=2, lead_seconds=0, patches=["p107"])
+        self.wait_until(lambda: self.job_now().get("phase") == "recording" and self.lm.gate.seconds > 0.5)
+        self.vp.press(0)                                            # the marker, at chain position 1
+        song = self.result(job)["songs"][0]
+        self.assertEqual(len(self.clips()[song["clip"]]["marks"]), 1, self.clips()[song["clip"]])
+
+    def test_record_all_on_the_split_rig(self):
+        self.split_first()
+        self.speed = 1
+        job = self.lm.record_all(seconds=1, lead_seconds=0, patches=["p107"])
+        self.wait_phase("p107", "recording")
+        self.assertEqual(([c.name for c in self.vp.buffer.chain], self.vp.buffer.volume),
+                         (["Comp", "MS 1959", "AnalogCho"], 0))
+        song = self.result(job)["songs"][0]
+        clip = self.clips()[song["clip"]]
+        self.assertEqual((clip["setup"], clip["offset_db"], clip["song"]), ("split", 0.0, "Are You Gonna Be My Girl"))
+        self.assertEqual(self.lm.patch("p107")["clip"], song["clip"])
+
     def test_record_all_refusals(self):
         for call in (self.lm.record_all_skip, self.lm.record_all_redo):
             with self.assertRaises(PedalError) as ctx:
