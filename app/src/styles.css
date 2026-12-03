@@ -1643,6 +1643,41 @@ select { cursor: pointer; }
 .lm-player audio { display: block; width: 100%; max-width: 480px; min-height: 40px; }
 .lm-notes > li > p:first-child, .lm-listens > li > p:first-child, .lm-versions > li > p:first-child { font-size: 12.5px; color: var(--ink-dim); }
 
+/* Compare: only the versions Cameron labelled (Your patch, Softer, Bolder), one per line, each with its
+   take, its level against the reference and Pick this. The picked one has a dark edge and a Picked badge. */
+.lm-compare { display: grid; gap: 8px; }
+.lm-compare h3 { margin: 0; }
+.lm-compare-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.lm-compare-list > li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; padding: 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.12));
+  border: 1px solid var(--edge); border-radius: 2px;
+}
+.lm-compare-list > li > .lm-player, .lm-compare-list > li > .lm-hint { grid-column: 1 / -1; }
+.lm-compare-list > li.is-picked { border-color: var(--plate-black); box-shadow: inset 4px 0 0 var(--go); }
+.lm-compare-name { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; grid-column: 1 / -1; }
+.lm-compare-name b { font-size: 22px; line-height: 1.15; overflow-wrap: anywhere; }
+.lm-compare-name small { font-size: 13px; color: var(--ink-dim); }
+.lm-compare-lu { margin: 0; font-size: 14px; color: var(--ink-dim); }
+.lm-pick { min-height: 44px; min-width: 120px; }
+.badge.lm-picked { background: var(--go); }
+.lm-versions .badge { margin-left: 6px; }
+
+/* All versions: folded until tapped, with a label field on each version */
+.lm-all-versions > summary {
+  display: list-item; min-height: 44px; padding: 12px; line-height: 20px; cursor: pointer;
+  font-weight: 600; border: 1px solid var(--edge); border-radius: 2px;
+  background: linear-gradient(180deg, #f3f4f6, #d8dbde);
+}
+.lm-all-versions[open] > summary { margin-bottom: 6px; }
+.lm-label { display: flex; gap: 6px; flex-wrap: wrap; }
+.lm-label input { flex: 1 1 160px; min-width: 0; min-height: 36px; }
+@media (max-width: 640px) {
+  .lm-compare-list > li { grid-template-columns: minmax(0, 1fr); }
+  .lm-pick { width: 100%; }
+  .lm-label .button, .lm-label input { min-height: 44px; }
+}
+
 /* The decision bar */
 .lm-decide {
   position: sticky; bottom: var(--claude-h, 0px); z-index: 3;

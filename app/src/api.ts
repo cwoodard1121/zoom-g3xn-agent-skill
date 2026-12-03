@@ -406,7 +406,8 @@ export interface LmMeasure {
 
 export interface LmVersion {
   n: number; // 1 = as backed up
-  label: string; // "v1 as backed up", "v3"
+  label: string; // "v1 as backed up", "v3": the version's own name
+  tag: string | null; // Cameron's label, 1 to 24 characters: "Softer", "Bolder", "Your patch"; one version per label
   tone: Tone; // for display; the .zptc holds the truth
   changed: string[];
   why: string;
@@ -451,6 +452,7 @@ export interface LmPatchSummary {
 }
 
 export interface LmPatch extends LmPatchSummary {
+  picked: number | null; // the version Cameron picked on Compare; not an approve
   clip: string | null;
   start_s: number;
   seconds: number; // 0 = to the end of the clip
@@ -613,7 +615,9 @@ export type LmCalibrateRequest = { clip?: string; start_s?: number; seconds?: nu
 export type LmRecordRequest = { clip: string; song?: string; patch?: string; replace?: boolean; min_seconds?: number;
   quiet_seconds?: number; max_seconds?: number };
 export type LmMeasureRequest = { version?: number; from_version?: number; changes?: LmChange[]; volume?: number; tone?: Tone;
-  why?: string; start_s?: number; seconds?: number };
+  why?: string; start_s?: number; seconds?: number; label?: string };
+/** label: set Cameron's label (null clears it; one version per label). picked: true picks the version, false clears the pick. */
+export type LmLabelRequest = { label?: string | null; picked?: boolean };
 export type LmListenRequest = { version?: number; seconds?: number; quiet_seconds?: number };
 export type LmRecordAllRequest = { seconds?: number; lead_seconds?: number; only_missing?: boolean; patches?: string[] | null };
 
@@ -774,6 +778,8 @@ export const api = {
     call<LmNote>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/notes`, req),
   lmDecide: (id: string, req: { decision: LmDecisionKind; version?: number | null; text?: string }) =>
     call<LmPatch>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/decision`, req),
+  lmLabelVersion: (id: string, n: number, req: LmLabelRequest) =>
+    call<LmPatch>("PUT", `/api/levelmatch/patches/${encodeURIComponent(id)}/versions/${n}`, req),
   lmSave: (id: string, req: { slot?: number; replace?: boolean } = {}) =>
     call<LmSaved>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/save`, req),
   /** Write an Empty patch over the scratch slot after a job found a leftover there. The old patch is kept in a file. */

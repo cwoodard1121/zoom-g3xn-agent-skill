@@ -1,6 +1,7 @@
 // One patch of the walk-through: where it comes from and where it goes, the plan's seven steps,
 // its DI and the versions played through the pedal, players for the DI and every take, the waveform,
-// the spectra and the numbers, the notes, and the decision bar that approves and saves.
+// Compare (the versions Cameron labelled, such as Softer and Bolder, and his pick), the spectra and the
+// numbers, every version folded under All versions, the notes, and the decision bar that approves and saves.
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type {
@@ -57,7 +58,7 @@ function freshClip(song: string, clips: LmClip[]): string {
 export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side: "guitar" | "aux" }) {
   const { act, levelmatch, names, num, model } = usePedal();
   const [patch, setPatch] = useState<LmPatch | null>(null);
-  const [picked, setPicked] = useState<number | null>(null); // null: the newest version
+  const [chosen, setChosen] = useState<number | null>(null); // the version open on the page, null: the newest
   const [ticked, setTicked] = useState<number[] | null>(null); // null: the newest two measured versions
   const [typed, setTyped] = useState<string | null>(null); // the DI name, null: from the song
   const [note, setNote] = useState("");
@@ -76,8 +77,8 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
   const versions = patch?.versions ?? [];
   const measured = versions.filter((v) => v.measure);
   // A new version from Claude comes onto the screen by itself.
-  useEffect(() => setPicked(null), [versions.length]);
-  const version = versions.find((v) => v.n === picked) ?? versions[versions.length - 1] ?? null;
+  useEffect(() => setChosen(null), [versions.length]);
+  const version = versions.find((v) => v.n === chosen) ?? versions[versions.length - 1] ?? null;
   const shown = (ticked ?? measured.slice(-2).map((v) => v.n)).filter((n) => measured.some((v) => v.n === n));
 
   // The waveform: on the Aux in page the picked version's take against its DI excerpt, else (and on the
@@ -202,6 +203,24 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
     if (r) setPatch(r.patch);
   };
 
+  // Cameron's labels ("Softer", "Bolder") and his pick. Compare lists the labelled versions only.
+  const label = async (n: number, text: string) => {
+    const p = await act(() => api.lmLabelVersion(id, n, { label: text.trim() || null }));
+    if (p) setPatch(p);
+    return p;
+  };
+  const pick = async (n: number, on: boolean, tag: string) => {
+    const p = await act(
+      () => api.lmLabelVersion(id, n, { picked: on }),
+      () => (on ? `Picked ${tag} (v${n}) for ${patch.song || patch.name}.` : `Cleared the pick for ${patch.song || patch.name}.`),
+    );
+    if (p) setPatch(p);
+  };
+  const yours = (tag: string) => tag.trim().toLowerCase() === "your patch";
+  const labelled = versions
+    .filter((v) => v.tag)
+    .sort((a, b) => Number(yours(b.tag!)) - Number(yours(a.tag!)) || a.n - b.n);
+
   const feed = [
     ...patch.notes.map((n) => ({ ...n, said: SAID[n.kind] })),
     ...patch.decisions.map((d) => ({ ...d, said: SAID[d.decision] })),
@@ -269,7 +288,7 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
             <div className="lm-row">
               <label className="field">
                 <span>Version</span>
-                <select value={version.n} onChange={(e) => setPicked(Number(e.target.value))}>
+                <select value={version.n} onChange={(e) => setChosen(Number(e.target.value))}>
                   {[...versions].reverse().map((v) => <option key={v.n} value={v.n}>{v.label}</option>)}
                 </select>
               </label>
@@ -337,7 +356,7 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
             <div className="lm-row">
               <label className="field">
                 <span>Version</span>
-                <select value={version.n} onChange={(e) => setPicked(Number(e.target.value))}>
+                <select value={version.n} onChange={(e) => setChosen(Number(e.target.value))}>
                   {[...versions].reverse().map((v) => (
                     <option key={v.n} value={v.n}>{v.label}{v.measure ? "" : " (not played yet)"}</option>
                   ))}
@@ -376,6 +395,46 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
       />
       {side === "aux" && (
         <>
+          {(versions.length > 1 || labelled.length > 0) && (
+            <section className="lm-compare" aria-label="Compare">
+              <h3>Compare</h3>
+              {labelled.length === 0 ? (
+                <p className="lm-hint">Label versions under All versions, for example Softer and Bolder. They show here to compare.</p>
+              ) : (
+                <ol className="lm-compare-list">
+                  {labelled.map((v) => {
+                    const on = patch.picked === v.n;
+                    const off = v.measure?.metrics.vs_reference_lu ?? null;
+                    return (
+                      <li key={v.n} className={on ? "is-picked" : undefined}>
+                        <p className="lm-compare-name">
+                          <b>{v.tag}</b> <small>v{v.n}</small>
+                          {on && <span className="badge lm-picked">Picked</span>}
+                        </p>
+                        {v.measure ? (
+                          <Player label={`${v.tag}, v${v.n} through the pedal`} src={api.lmTakeUrl(id, v.n, v.measure.measured_at)} />
+                        ) : (
+                          <p className="lm-hint">Not played through yet.</p>
+                        )}
+                        <p className="lm-compare-lu">
+                          {v.measure ? (off === null ? "No reference yet" : `${signed(off)} LU against the reference`) : ""}
+                        </p>
+                        <button
+                          className="button lm-pick"
+                          aria-pressed={on}
+                          title={on ? "Press again to clear your pick" : undefined}
+                          onClick={() => pick(v.n, !on, v.tag!)}
+                        >
+                          {on ? "Picked" : "Pick this"}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </section>
+          )}
+
           <SpectrumView spectrum={spectrum} highlight={version?.n ?? null} />
 
           {measured.length > 0 && (
@@ -419,33 +478,39 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
             </div>
           )}
 
-          <h3>Versions</h3>
-          <ol className="lm-versions">
-            {[...versions].reverse().map((v) => (
-              <li key={v.n} className={v.n === version?.n ? "is-open" : undefined}>
-                <p>
-                  <b>{v.label}</b> · {v.source === "claude" ? "Claude" : "You"} · {clock(v.made_at)}
-                </p>
-                {v.changed.length > 0 && (
-                  <ul>
-                    {v.changed.map((c, i) => <li key={i} className="vfd">{c}</li>)}
-                  </ul>
-                )}
-                {v.why && <p>{v.why}</p>}
-                {v.measure?.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
-                {v.measure && <Player label={`v${v.n} through the pedal`} src={api.lmTakeUrl(id, v.n, v.measure.measured_at)} />}
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={shown.includes(v.n)}
-                    disabled={!v.measure}
-                    onChange={(e) => setTicked([...shown.filter((n) => n !== v.n), ...(e.target.checked ? [v.n] : [])])}
-                  />
-                  In the spectrum
-                </label>
-              </li>
-            ))}
-          </ol>
+          <details className="lm-all-versions">
+            <summary>All versions ({versions.length})</summary>
+            <ol className="lm-versions">
+              {[...versions].reverse().map((v) => (
+                <li key={v.n} className={v.n === version?.n ? "is-open" : undefined}>
+                  <p>
+                    <b>{v.label}</b>
+                    {v.tag && <span className="badge lm-tag">{v.tag}</span>}
+                    {patch.picked === v.n && <span className="badge lm-picked">Picked</span>}
+                    {" "}· {v.source === "claude" ? "Claude" : "You"} · {clock(v.made_at)}
+                  </p>
+                  {v.changed.length > 0 && (
+                    <ul>
+                      {v.changed.map((c, i) => <li key={i} className="vfd">{c}</li>)}
+                    </ul>
+                  )}
+                  {v.why && <p>{v.why}</p>}
+                  {v.measure?.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
+                  {v.measure && <Player label={`v${v.n} through the pedal`} src={api.lmTakeUrl(id, v.n, v.measure.measured_at)} />}
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={shown.includes(v.n)}
+                      disabled={!v.measure}
+                      onChange={(e) => setTicked([...shown.filter((n) => n !== v.n), ...(e.target.checked ? [v.n] : [])])}
+                    />
+                    In the spectrum
+                  </label>
+                  <LabelField n={v.n} tag={v.tag} onSave={(text) => label(v.n, text)} />
+                </li>
+              ))}
+            </ol>
+          </details>
         </>
       )}
 
@@ -546,6 +611,33 @@ function Player({ label, src }: { label: string; src: string }) {
         }}
       />
     </figure>
+  );
+}
+
+/** Cameron's own label for one version: type it and press Save. An empty label clears it. */
+function LabelField({ n, tag, onSave }: { n: number; tag: string | null; onSave: (text: string) => Promise<unknown> }) {
+  const [text, setText] = useState(tag ?? "");
+  useEffect(() => setText(tag ?? ""), [tag]);
+  const same = text.trim() === (tag ?? "");
+  return (
+    <form
+      className="lm-label"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!same) onSave(text);
+      }}
+    >
+      <input
+        aria-label={`Label for v${n}`}
+        placeholder="Label, for example Softer"
+        maxLength={24}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <button className="button" type="submit" disabled={same}>
+        {text.trim() === "" && tag ? "Clear label" : "Save"}
+      </button>
+    </form>
   );
 }
 
