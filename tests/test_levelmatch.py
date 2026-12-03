@@ -189,6 +189,15 @@ class StoreTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.folder, "takes", "calibrate")))
         self.assertEqual(self.lm.patch("p107")["decisions"], [])
 
+    def test_a_label_or_a_pick_is_work_a_rebuild_keeps(self):
+        for fields in ({"label": "Your patch"}, {"picked": True}):
+            with self.subTest(fields=fields):
+                self.build(replace=True)
+                self.lm.label_version("p107", 1, **fields)
+                with self.assertRaises(PedalError) as ctx:
+                    self.build()
+                self.assertIn("already has work in it", str(ctx.exception))
+
     def test_queue_reads_from_slot_and_joins_a_shared_patch(self):
         gig = copy.deepcopy(GIG)
         gig["patches"].insert(0, {"song": "X", "from_slot": 120, "slot": 140})
@@ -368,6 +377,17 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(self.tags(self.lm.label_version("p107", 2, label=None)), [(1, None), (2, None)])
         self.assertEqual(self.tags(self.lm.label_version("p106", 1, label="Softer")), [(1, "Softer")])  # per patch
         self.assertEqual(self.tags(self.lm.patch("p107")), [(1, None), (2, None)])
+
+    def test_a_label_or_pick_that_changes_nothing_sends_no_event(self):
+        self.two_versions()
+        self.lm.label_version("p107", 2, label="Bolder", picked=True)
+        self.events.clear()
+        for n, fields in ((2, {}), (2, {"label": "Bolder"}), (2, {"picked": True}),
+                          (1, {"label": None, "picked": False})):      # v1 has no label and is not the pick
+            with self.subTest(n=n, fields=fields):
+                patch = self.lm.label_version("p107", n, **fields)
+                self.assertEqual((self.tags(patch), patch["picked"]), ([(1, None), (2, "Bolder")], 2))
+        self.assertEqual(self.events, [])
 
     def test_label_refused_changes_nothing(self):
         self.two_versions()
@@ -1538,6 +1558,21 @@ class EngineTest(unittest.TestCase):
         self.assertEqual([(v["n"], v["tag"]) for v in self.lm.patch("p107")["versions"]],
                          [(1, "Your patch"), (2, None), (3, "softer")])
         self.assertIsNone(self.measure(from_version=1, volume=90)["tag"])  # no label: none
+
+    def test_a_label_changed_while_a_measure_runs_stays(self):
+        self.ready()
+        submit, changes = self.lm.submit, [{"label": "Bolder"}, {"label": None}]
+
+        def relabel(label, fn, touches=()):          # Cameron moves the label on his phone mid-measure
+            if changes:
+                self.lm.label_version("p107", 1, **changes[0])
+            return submit(label, fn, touches)
+        self.lm.submit = relabel
+        for change in list(changes):
+            with self.subTest(change=change):
+                self.assertEqual(self.measure(version=1, label="Your patch")["tag"], change["label"])
+                changes.pop(0)
+        self.assertEqual(self.measure(version=1, label="Your patch")["tag"], "Your patch")   # nobody moved it
 
     def test_compressor_reads_as_squash(self):
         self.ready()

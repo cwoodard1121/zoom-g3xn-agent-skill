@@ -565,7 +565,8 @@ def level_match_measure(patch: str, version: int | None = None, from_version: in
     again. A new version: from_version (default the newest) with changes (as tweak's: {"effect",
     "knob", "value"} or {"effect", "on"}) and volume, or a whole tone. why says the change in the
     pedal's words. start_s and seconds pick another excerpt. label ("Softer", "Bolder", up to 24
-    characters) names the version on Cameron's Compare list, as level_match_label does."""
+    characters) names the version on Cameron's Compare list, as level_match_label does. It lands when the
+    measure ends, unless Cameron changed that version's label while it ran."""
     body = _given(version=version, from_version=from_version, changes=changes, volume=volume, tone=tone,
                   start_s=start_s, seconds=seconds, label=label or None)
     return _lm_wait(_lm("POST", _patch_path(patch, "/measure"), dict(body, why=why)), wait)

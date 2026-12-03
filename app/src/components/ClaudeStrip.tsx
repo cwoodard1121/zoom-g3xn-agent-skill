@@ -195,10 +195,13 @@ export function describe(t: ChatTool): string {
       const decision = String(i.decision || "decide");
       return `${decision.charAt(0).toUpperCase()}${decision.slice(1)} ${i.patch}`;
     }
-    case "level_match_label":
-      if (i.label) return `Label ${i.patch} v${i.version} ${i.label}`;
-      if (i.picked === true) return `Pick ${i.patch} v${i.version}`;
-      return i.label === "" ? `Clear the label of ${i.patch} v${i.version}` : `Clear the pick of ${i.patch}`;
+    case "level_match_label": {
+      const parts: string[] = [];
+      if (i.label != null) parts.push(i.label ? `label ${i.label}` : "clear the label");
+      if (i.picked != null) parts.push(i.picked ? "pick" : "clear the pick");
+      if (parts.length === 0) return `Read ${i.patch} v${i.version}`;
+      return `${i.patch} v${i.version}: ${parts.join(" and ")}`;
+    }
     case "level_match_save":
       return `Save ${i.patch}${i.slot != null ? ` in slot ${i.slot}` : ""}`;
     case "level_match_setup":

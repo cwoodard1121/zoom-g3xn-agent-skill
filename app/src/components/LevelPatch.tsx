@@ -81,7 +81,7 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
   const version = versions.find((v) => v.n === chosen) ?? versions[versions.length - 1] ?? null;
   const shown = (ticked ?? measured.slice(-2).map((v) => v.n)).filter((n) => measured.some((v) => v.n === n));
 
-  // The waveform: on the Aux in page the picked version's take against its DI excerpt, else (and on the
+  // The waveform: on the Aux in page the chosen version's take against its DI excerpt, else (and on the
   // Guitar in page) the patch's DI alone.
   const waveVersion = side === "aux" && version?.measure ? version.n : null;
   const waveAt = version?.measure?.measured_at ?? null;

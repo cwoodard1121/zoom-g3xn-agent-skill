@@ -173,7 +173,7 @@ GAIN_RANGE = ("%s comes back %+.0f dB from the DI, past the 20 dB the playback g
 TAG_LENGTH = 24             # the longest label Cameron gives a version ("Softer", "Bolder", "Your patch")
 BAD_TAG = "a label is 1 to %d characters" % TAG_LENGTH
 
-log =logging.getLogger("g3xn.levelmatch")
+log = logging.getLogger("g3xn.levelmatch")
 
 
 class NoAudio(Exception):
@@ -630,13 +630,15 @@ class LevelMatch:
                 v = self._version(p, n)
             except ValueError as err:
                 raise NotFound(str(err)) from None
+            before = ([x.get("tag") for x in p["versions"]], p["picked"])
             if "label" in fields:
                 _put_tag(p, v, tag)
             if picked:
                 p["picked"] = n
             elif picked is not None and p["picked"] == n:
                 p["picked"] = None
-            self._changed(pid)
+            if ([x.get("tag") for x in p["versions"]], p["picked"]) != before:
+                self._changed(pid)
             return self.patch(pid)
 
     # --- slots and saving ---
@@ -861,7 +863,8 @@ class LevelMatch:
         version: measure that version again. from_version with changes and volume, or tone: a new version,
         kept once its measure is done. With none of them, the newest version, or a new one made from it when
         changes or volume come. start_s and seconds default to the patch's. label: Cameron's label for the
-        version measured, as label_version gives it, once the measure is kept."""
+        version measured, as label_version gives it. It lands when the measure ends, unless the version's
+        label changed while the measure ran."""
         tag = None if label is None else _tag(label)
         with self._lock:
             self._ready(queue=True)
@@ -877,13 +880,14 @@ class LevelMatch:
                 raise PedalError(NO_DI % pid)
             clip = self._playable(p["clip"])
             n, patch, changed = self._next_version(p, version, from_version, changes, volume, tone)
+            tag_was = None if changed is not None else self._version(p, n).get("tag")
             stomps = [dict(s, effect=service.effect_in(patch.chain, s["effect"]).name) for s in p["stomps"]]
             start_s = p["start_s"] if start_s is None else _seconds(start_s)
             seconds = p["seconds"] if seconds is None else _seconds(seconds)
             gain = self.session["rig"]["playback_gain_db"] + clip["offset_db"]
         di = self._excerpt(clip, start_s, seconds)
         sent = _gained(di, gain)
-        playing = dict(pid=pid, n=n, patch=patch, changed=changed, why=why, source=source, tag=tag)
+        playing = dict(pid=pid, n=n, patch=patch, changed=changed, why=why, source=source, tag=tag, tag_was=tag_was)
         return self._start("measure", pid, "baseline" if n == 1 else "versions", self._loop(),
                            lambda job, loop: self._measure(job, loop, playing, clip, start_s, di, sent, stomps))
 
@@ -1314,8 +1318,8 @@ class LevelMatch:
                                                   playing["source"]))
             before = [v["measure"] for v in p["versions"] if v["measure"] and v["n"] < n]
             previous = before[-1] if before and self._clip_setup(before[-1]["clip"]) == clip["setup"] else None
-            if playing.get("tag"):
-                _put_tag(p, self._version(p, n), playing["tag"])
+            if playing.get("tag") and self._version(p, n).get("tag") == playing.get("tag_was"):
+                _put_tag(p, self._version(p, n), playing["tag"])   # a label Cameron changed meanwhile stays
             self._version(p, n)["measure"] = {
                 "clip": clip["name"], "start_s": start_s, "seconds": _r2(length), "measured_at": time.time(),
                 "take": take_path, "metrics": metrics,
@@ -2153,10 +2157,10 @@ def _is_empty(data):
 
 
 def _has_work(p):
-    """Work that a rebuild of the queue would set aside: a version from v2 up, a measure, or a decision
-    (beyond ref's first approve)."""
-    return (len(p["versions"]) > 1 or any(v["measure"] for v in p["versions"])
-            or len(p["decisions"]) > (1 if p["id"] == "ref" else 0))
+    """Work that a rebuild of the queue would set aside: a version from v2 up, a measure, a label, a pick,
+    or a decision (beyond ref's first approve)."""
+    return (len(p["versions"]) > 1 or any(v["measure"] or v.get("tag") for v in p["versions"])
+            or p.get("picked") is not None or len(p["decisions"]) > (1 if p["id"] == "ref" else 0))
 
 
 def _removed(p):
