@@ -31,7 +31,7 @@ LM = "/api/levelmatch"
 NO_APP = "level match runs inside the g3xn app: start it (g3xn-app or g3xn-daemon) and try again"
 TOOLS = ("level_match_status", "level_match_setup", "level_match_patch", "level_match_check", "level_match_hiz",
          "level_match_tone", "level_match_record", "level_match_listen", "level_match_measure", "level_match_note",
-         "level_match_decisions", "level_match_decide", "level_match_save", "level_match_job")
+         "level_match_decisions", "level_match_decide", "level_match_label", "level_match_save", "level_match_job")
 
 
 def use_daemon(test, url):
@@ -123,9 +123,10 @@ class ToolsTest(AsCameron, unittest.TestCase):
 
     def test_check_and_measure_wait_return_metrics_and_pngs(self):
         self.assertEqual(self.ready()["solve"], "gain")
-        version = mcp_server.level_match_measure("p107", from_version=1, volume=100, why="match the reference")
-        self.assertEqual((version["n"], version["tone"]["volume"], version["why"], version["source"]),
-                         (2, 100, "match the reference", "claude"))
+        version = mcp_server.level_match_measure("p107", from_version=1, volume=100, why="match the reference",
+                                                 label="Softer")
+        self.assertEqual((version["n"], version["tone"]["volume"], version["why"], version["source"], version["tag"]),
+                         (2, 100, "match the reference", "claude", "Softer"))
         measure = version["measure"]
         self.assertTrue({"metrics", "deltas", "plots"} <= set(measure), measure)
         self.assertAlmostEqual(measure["metrics"]["vs_di"]["level_db"], 0.0, delta=0.3)
@@ -163,6 +164,18 @@ class ToolsTest(AsCameron, unittest.TestCase):
         decisions = mcp_server.level_match_decisions(since=read["now"], patch="p107")["decisions"]
         self.assertEqual([(d["source"], d["text"]) for d in decisions], [("claude", "approve v2, sounds right")])
 
+    def test_label_and_pick(self):
+        self.setup_queue()
+        patch = mcp_server.level_match_label("p107", 1, label="Your patch")
+        self.assertEqual(([v["tag"] for v in patch["versions"]], patch["picked"]), (["Your patch"], None))
+        patch = mcp_server.level_match_label("p107", 1, picked=True)
+        self.assertEqual(([v["tag"] for v in patch["versions"]], patch["picked"]), (["Your patch"], 1))
+        patch = mcp_server.level_match_label("p107", 1, label="", picked=False)      # "" clears the label
+        self.assertEqual(([v["tag"] for v in patch["versions"]], patch["picked"]), ([None], None))
+        self.assertEqual(mcp_server.level_match_label("p107", 9, label="Softer"), {"error": "p107 has no version 9"})
+        self.assertEqual(mcp_server.level_match_label("p107", 1, label="x" * 25),
+                         {"error": "a label is 1 to 24 characters"})
+
     def test_save(self):
         self.setup_queue()
         self.http("POST", LM + "/patches/p107/decision", {"decision": "approve", "version": 1})
@@ -190,7 +203,8 @@ class NoAppTest(unittest.TestCase):
     def test_tools_need_the_app(self):
         first = {"level_match_patch": ("p107",), "level_match_record": ("a",), "level_match_listen": ("p107",),
                  "level_match_measure": ("p107",), "level_match_note": ("p107", "a note"),
-                 "level_match_decide": ("p107", "approve"), "level_match_save": ("p107",)}
+                 "level_match_decide": ("p107", "approve"), "level_match_label": ("p107", 1),
+                 "level_match_save": ("p107",)}
         for name in TOOLS:
             self.assertEqual(getattr(mcp_server, name)(*first.get(name, ())), {"error": NO_APP}, name)
         self.assertEqual(mcp_server.level_match_job(wait=True), {"error": NO_APP})

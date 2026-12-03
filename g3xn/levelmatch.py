@@ -170,12 +170,18 @@ TONE_LOUD = ("it came back %+.1f dB louder than sent: turn that channel's monito
 TONE_NOISE = "noise at %.0f dBFS: turn the guitar volume to 0"
 GAIN_RANGE = ("%s comes back %+.0f dB from the DI, past the 20 dB the playback gain makes up: turn that mixer "
               "channel %s, then try again")
+TAG_LENGTH = 24             # the longest label Cameron gives a version ("Softer", "Bolder", "Your patch")
+BAD_TAG = "a label is 1 to %d characters" % TAG_LENGTH
 
-log = logging.getLogger("g3xn.levelmatch")
+log =logging.getLogger("g3xn.levelmatch")
 
 
 class NoAudio(Exception):
     """A take or DI the Levels screen asks to play is not there: the daemon answers 404 with this text."""
+
+
+class NotFound(ValueError):
+    """A label or a pick names a patch or a version that is not in the walk-through: the daemon answers 404."""
 
 
 def fresh_rig():
@@ -239,7 +245,8 @@ class LevelMatch:
             versions = [dict(v, measure=self._against(v["measure"], v["tone"]["volume"], ref) if v["measure"] else None)
                         for v in p["versions"]]
             listens = [dict(listen, vs_reference_lu=self._listen_gap(listen, ref)) for listen in p["listens"]]
-            return copy.deepcopy(dict(self._summary(p), clip=p["clip"], start_s=p["start_s"], seconds=p["seconds"],
+            return copy.deepcopy(dict(self._summary(p), picked=p["picked"], clip=p["clip"], start_s=p["start_s"],
+                                      seconds=p["seconds"],
                                       stomp_effects=p["stomp_effects"], stomps=p["stomps"], versions=versions,
                                       listens=listens, notes=p["notes"], decisions=p["decisions"]))
 
@@ -434,7 +441,8 @@ class LevelMatch:
         patch = Patch.decode(data, self.model)
         label = "v1 as backed up" if origin == "backup" else "v1 from pedal slot 1"
         return {"id": pid, "name": patch.name, "song": song, "artist": artist, "from_slot": from_slot,
-                "origin": origin, "approved": None, "target_slot": None, "saved_slot": None, "saved_version": None,
+                "origin": origin, "approved": None, "picked": None, "target_slot": None, "saved_slot": None,
+                "saved_version": None,
                 "clip": None, "start_s": 0.0, "seconds": 0.0, "stomp_effects": [], "stomps": [],
                 "versions": [_new_version(1, label, patch, [], "", "app")], "listens": [], "notes": [],
                 "decisions": []}
@@ -603,6 +611,31 @@ class LevelMatch:
                 p["approved"] = None
             p["decisions"].append({"at": self._stamp(), "decision": decision, "version": version, "text": text,
                                    "source": source})
+            self._changed(pid)
+            return self.patch(pid)
+
+    def label_version(self, pid, n, **fields):
+        """Cameron's label for version n and his pick, so he compares "Softer" and "Bolder" without looking
+        anything up. label: 1 to TAG_LENGTH characters, trimmed (kept as `tag`; the version's `label` stays
+        its own name), None clears it. A label another version of the patch has moves to n. picked: true
+        picks n, false clears the pick when it is n. A field left out keeps its value, and a refused body
+        changes nothing. Works while a job runs. NotFound for a patch or version not in the walk-through."""
+        tag = fields.get("label")
+        if tag is not None:
+            tag = _tag(tag)
+        picked = fields.get("picked")
+        with self._lock:
+            try:
+                p = self._find(pid)
+                v = self._version(p, n)
+            except ValueError as err:
+                raise NotFound(str(err)) from None
+            if "label" in fields:
+                _put_tag(p, v, tag)
+            if picked:
+                p["picked"] = n
+            elif picked is not None and p["picked"] == n:
+                p["picked"] = None
             self._changed(pid)
             return self.patch(pid)
 
@@ -823,11 +856,13 @@ class LevelMatch:
                                                           dict(song=song, setup=setup, offset_db=offset_db), stored))
 
     def measure(self, pid, version=None, from_version=None, changes=None, volume=None, tone=None, why="",
-                start_s=None, seconds=None, source="app"):
+                start_s=None, seconds=None, source="app", label=None):
         """Play the patch's DI excerpt through a version and measure the take (an LmJob; result LmVersion).
         version: measure that version again. from_version with changes and volume, or tone: a new version,
         kept once its measure is done. With none of them, the newest version, or a new one made from it when
-        changes or volume come. start_s and seconds default to the patch's."""
+        changes or volume come. start_s and seconds default to the patch's. label: Cameron's label for the
+        version measured, as label_version gives it, once the measure is kept."""
+        tag = None if label is None else _tag(label)
         with self._lock:
             self._ready(queue=True)
             p = self._find(pid)
@@ -848,7 +883,7 @@ class LevelMatch:
             gain = self.session["rig"]["playback_gain_db"] + clip["offset_db"]
         di = self._excerpt(clip, start_s, seconds)
         sent = _gained(di, gain)
-        playing = dict(pid=pid, n=n, patch=patch, changed=changed, why=why, source=source)
+        playing = dict(pid=pid, n=n, patch=patch, changed=changed, why=why, source=source, tag=tag)
         return self._start("measure", pid, "baseline" if n == 1 else "versions", self._loop(),
                            lambda job, loop: self._measure(job, loop, playing, clip, start_s, di, sent, stomps))
 
@@ -1279,6 +1314,8 @@ class LevelMatch:
                                                   playing["source"]))
             before = [v["measure"] for v in p["versions"] if v["measure"] and v["n"] < n]
             previous = before[-1] if before and self._clip_setup(before[-1]["clip"]) == clip["setup"] else None
+            if playing.get("tag"):
+                _put_tag(p, self._version(p, n), playing["tag"])
             self._version(p, n)["measure"] = {
                 "clip": clip["name"], "start_s": start_s, "seconds": _r2(length), "measured_at": time.time(),
                 "take": take_path, "metrics": metrics,
@@ -2017,6 +2054,12 @@ class LevelMatch:
             session = {"rig": fresh_rig()}
         for key, empty in (("source", None), ("queue", []), ("current", None)):
             session.setdefault(key, empty)
+        for p in session["queue"]:                  # a session from before labels: no label and no pick
+            if isinstance(p, dict):
+                p.setdefault("picked", None)
+                for v in p.get("versions", []):
+                    if isinstance(v, dict):
+                        v.setdefault("tag", None)
         return session
 
     def _save(self):
@@ -2070,8 +2113,26 @@ def _describe(wav):
 
 def _new_version(n, label, patch, changed, why, source):
     """LmVersion for a patch, not measured yet. Its tone is for showing: the .zptc holds the truth."""
-    return {"n": n, "label": label, "tone": service.tone(patch), "changed": changed, "why": why, "source": source,
-            "made_at": time.time(), "measure": None}
+    return {"n": n, "label": label, "tag": None, "tone": service.tone(patch), "changed": changed, "why": why,
+            "source": source, "made_at": time.time(), "measure": None}
+
+
+def _tag(text):
+    """Cameron's label for a version, trimmed: 1 to TAG_LENGTH characters."""
+    text = text.strip() if isinstance(text, str) else ""
+    if not 1 <= len(text) <= TAG_LENGTH:
+        raise ValueError(BAD_TAG)
+    return text
+
+
+def _put_tag(p, v, tag):
+    """Give version v of patch p the label `tag` (None: no label). A label is one version's per patch: the
+    version that had it (case ignored) loses it, so a patch keeps one Softer and one Bolder."""
+    if tag is not None:
+        for other in p["versions"]:
+            if other is not v and (other.get("tag") or "").casefold() == tag.casefold():
+                other["tag"] = None
+    v["tag"] = tag
 
 
 def _read_backup(folder):

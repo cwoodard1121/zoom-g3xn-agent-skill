@@ -338,6 +338,91 @@ class StoreTest(unittest.TestCase):
             t.join()
         self.assertEqual(len(self.make().patch("p107")["notes"]), 400)
 
+    # --- Cameron's labels and his pick ---
+
+    def two_versions(self):
+        """p107 with v1 and a stored v2, as a measure leaves them."""
+        self.build()
+        p = self.stored("p107")
+        p["versions"].append(dict(copy.deepcopy(p["versions"][0]), n=2, label="v2"))
+
+    def tags(self, patch):
+        return [(v["n"], v["tag"]) for v in patch["versions"]]
+
+    def test_a_new_walk_through_has_no_labels_and_no_pick(self):
+        self.build()
+        patch = self.lm.patch("p107")
+        self.assertEqual((self.tags(patch), patch["picked"]), ([(1, None)], None))
+        self.assertEqual(patch["versions"][0]["label"], "v1 as backed up")      # the version's own name stays
+
+    def test_label_sets_moves_and_clears(self):
+        self.two_versions()
+        self.events.clear()
+        patch = self.lm.label_version("p107", 1, label="  Softer ")
+        self.assertEqual(self.tags(patch), [(1, "Softer"), (2, None)])
+        self.assertEqual(self.events, [{"type": "levelmatch", "kind": "changed", "patch": "p107"}])
+        self.assertEqual(self.tags(self.lm.label_version("p107", 2, label="Bolder")), [(1, "Softer"), (2, "Bolder")])
+        # One Softer per patch: the label moves, and case does not make a second one.
+        self.assertEqual(self.tags(self.lm.label_version("p107", 2, label="softer")), [(1, None), (2, "softer")])
+        self.assertEqual(self.tags(self.lm.label_version("p107", 2, label="Softer")), [(1, None), (2, "Softer")])
+        self.assertEqual(self.tags(self.lm.label_version("p107", 2, label=None)), [(1, None), (2, None)])
+        self.assertEqual(self.tags(self.lm.label_version("p106", 1, label="Softer")), [(1, "Softer")])  # per patch
+        self.assertEqual(self.tags(self.lm.patch("p107")), [(1, None), (2, None)])
+
+    def test_label_refused_changes_nothing(self):
+        self.two_versions()
+        self.lm.label_version("p107", 1, label="Softer")
+        for bad in ("", "   ", "x" * 25):
+            with self.subTest(label=bad):
+                with self.assertRaises(ValueError) as ctx:
+                    self.lm.label_version("p107", 2, label=bad, picked=True)
+                self.assertEqual(str(ctx.exception), "a label is 1 to 24 characters")
+        patch = self.lm.patch("p107")
+        self.assertEqual((self.tags(patch), patch["picked"]), ([(1, "Softer"), (2, None)], None))
+        self.assertEqual(self.tags(self.lm.label_version("p107", 2, label="x" * 24))[1], (2, "x" * 24))
+
+    def test_label_of_an_unknown_patch_or_version_is_not_found(self):
+        self.two_versions()
+        for pid, n, text in (("p999", 1, "no patch 'p999' in the walk-through"), ("p107", 9, "p107 has no version 9")):
+            with self.subTest(pid=pid, n=n):
+                with self.assertRaises(levelmatch.NotFound) as ctx:
+                    self.lm.label_version(pid, n, label="Softer")
+                self.assertEqual(str(ctx.exception), text)
+
+    def test_pick_sets_and_clears(self):
+        self.two_versions()
+        self.assertEqual(self.lm.label_version("p107", 2, picked=True)["picked"], 2)
+        self.assertEqual(self.lm.label_version("p107", 1, picked=False)["picked"], 2)   # v1 was not the pick
+        self.assertEqual(self.lm.label_version("p107", 1, picked=True)["picked"], 1)
+        patch = self.lm.label_version("p107", 1, picked=False)
+        self.assertEqual(patch["picked"], None)
+        self.assertEqual(patch["approved"], None)                                        # a pick is not an approve
+        both = self.lm.label_version("p107", 2, label="Bolder", picked=True)
+        self.assertEqual((self.tags(both), both["picked"]), ([(1, None), (2, "Bolder")], 2))
+
+    def test_labels_and_pick_survive_a_restart(self):
+        self.two_versions()
+        self.lm.label_version("p107", 1, label="Your patch")
+        self.lm.label_version("p107", 2, label="Bolder", picked=True)
+        patch = self.make().patch("p107")
+        self.assertEqual((self.tags(patch), patch["picked"]), ([(1, "Your patch"), (2, "Bolder")], 2))
+
+    def test_an_old_session_loads_labels_and_pick_as_null(self):
+        self.build()
+        path = os.path.join(self.folder, "session.json")
+        with open(path, encoding="utf-8") as f:
+            session = json.load(f)
+        for p in session["queue"]:
+            del p["picked"]
+            for v in p["versions"]:
+                del v["tag"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(session, f)
+        old = self.make()
+        patch = old.patch("p107")
+        self.assertEqual((self.tags(patch), patch["picked"]), ([(1, None)], None))
+        self.assertEqual(self.tags(old.label_version("p107", 1, label="Softer")), [(1, "Softer")])
+
     # --- the patch's own settings ---
 
     def test_set_patch_builds_stomps_from_marks(self):
@@ -1437,6 +1522,22 @@ class EngineTest(unittest.TestCase):
                 self.lm.measure("p107", **body)
             self.assertEqual(str(ctx.exception), text)
         self.assertEqual(len(self.lm.patch("p107")["versions"]), 3)
+
+    def test_measure_with_a_label(self):
+        self.ready()
+        with self.assertRaises(ValueError) as ctx:
+            self.lm.measure("p107", from_version=1, volume=100, label="  ")
+        self.assertEqual(str(ctx.exception), "a label is 1 to 24 characters")
+        self.assertIsNone(self.lm.job()["job"])                             # refused before anything plays
+        v1 = self.measure(label="Your patch")                                 # a measure again labels that version
+        self.assertEqual((v1["n"], v1["label"], v1["tag"]), (1, "v1 as backed up", "Your patch"))
+        v2 = self.measure(from_version=1, volume=100, label="Softer")
+        self.assertEqual((v2["n"], v2["label"], v2["tag"]), (2, "v2", "Softer"))
+        v3 = self.measure(from_version=1, volume=110, label="softer")         # the label moves to the new one
+        self.assertEqual(v3["tag"], "softer")
+        self.assertEqual([(v["n"], v["tag"]) for v in self.lm.patch("p107")["versions"]],
+                         [(1, "Your patch"), (2, None), (3, "softer")])
+        self.assertIsNone(self.measure(from_version=1, volume=90)["tag"])  # no label: none
 
     def test_compressor_reads_as_squash(self):
         self.ready()

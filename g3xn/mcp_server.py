@@ -45,7 +45,8 @@ sets its playback level with a one-time Hi-Z gain (level_match_hiz), or, Cameron
 through the Hi-Z channel and a calibrate with solve "gain". level_match_tone says which half of a broken
 loop to fix. Change one or two knobs per version, and say each change
 in the pedal's words. Keep the level equal while Cameron judges tone. Play the whole take with its
-stomps, and let him judge the stomped part last. Call level_match_decisions before each new version, and
+stomps, and let him judge the stomped part last. Label the versions he compares (level_match_label:
+"Softer", "Bolder") so he never looks up a number. Call level_match_decisions before each new version, and
 save only what he approved. Read the PNG paths in a measure to see the waveform and the EQ. On the split
 rig Cameron plays dry and stomps the song's switches. Read the logged stomps back to him before the first
 measure. Past patch volume 120, raise a level effect after the amp (OutputBST, Gt GEQ 7 VOL or the amp's
@@ -558,14 +559,15 @@ def level_match_listen(patch: str, version: int | None = None, seconds: float = 
 def level_match_measure(patch: str, version: int | None = None, from_version: int | None = None,
                         changes: list[dict] | None = None, volume: int | None = None, tone: dict | None = None,
                         why: str = "", start_s: float | None = None, seconds: float | None = None,
-                        wait: bool = True) -> dict:
+                        label: str = "", wait: bool = True) -> dict:
     """Play the patch's DI through a version and measure the take: loudness, peak, squash, EQ against
     the DI and the reference, with paths to a waveform PNG and an EQ PNG. version measures that version
     again. A new version: from_version (default the newest) with changes (as tweak's: {"effect",
     "knob", "value"} or {"effect", "on"}) and volume, or a whole tone. why says the change in the
-    pedal's words. start_s and seconds pick another excerpt."""
+    pedal's words. start_s and seconds pick another excerpt. label ("Softer", "Bolder", up to 24
+    characters) names the version on Cameron's Compare list, as level_match_label does."""
     body = _given(version=version, from_version=from_version, changes=changes, volume=volume, tone=tone,
-                  start_s=start_s, seconds=seconds)
+                  start_s=start_s, seconds=seconds, label=label or None)
     return _lm_wait(_lm("POST", _patch_path(patch, "/measure"), dict(body, why=why)), wait)
 
 
@@ -588,6 +590,19 @@ def level_match_decide(patch: str, decision: str, version: int | None = None, te
     """Record a decision: "approve", "deny", "remove" or "note", on a version (default the newest
     measured). Record only a decision Cameron made. Put his words in text."""
     return _lm("POST", _patch_path(patch, "/decision"), {"decision": decision, "version": version, "text": text})
+
+
+@server.tool()
+def level_match_label(patch: str, version: int, label: str | None = None, picked: bool | None = None) -> dict:
+    """Label a version for Cameron's Compare list, or record his pick, so he never looks up which version is
+    which. label: up to 24 characters ("Softer", "Bolder", "Your patch"); "" clears it. A patch has one
+    version per label: the label moves from the version that had it. It shows as the version's `tag`.
+    picked: true when Cameron picks this version, false to clear his pick. Record only a pick he made.
+    Arguments left out keep their value."""
+    body = _given(label=label or None, picked=picked)
+    if label == "":
+        body["label"] = None
+    return _lm("PUT", _patch_path(patch, "/versions/%d" % version), body)
 
 
 @server.tool()
