@@ -23,6 +23,8 @@ try:
 except ImportError:                       # the app extra isn't installed
     daemon = None
 if HAVE_NUMPY:
+    import numpy as np
+    from g3xn import levelmatch
     from g3xn.levelmatch import LevelMatch
 
 FRESH_RIG = {"setup": "swap", "output": "BenQ", "input": "Rocksmith", "playback_gain_db": 0.0, "offset_db": 0.0,
@@ -1485,6 +1487,41 @@ class EngineTest(unittest.TestCase):
         for name in ("b", "c"):
             self.assertIn(UNKNOWN_DIAL, clips[name]["problems"])
         self.assertEqual([self.rig()[k] for k in ("loop_db", "dial_at")], [None, None])
+
+
+@unittest.skipUnless(HAVE_NUMPY, "numpy is not installed")
+class MarkerAndPeakTest(unittest.TestCase):
+    """The three footswitch markers and the cut for rare hot peaks (run on the real pedal 2026-12-03)."""
+
+    def test_marker_k_switches_stomp_effect_k(self):
+        marks = [{"at_s": 1.0, "on": True, "marker": 0}, {"at_s": 2.0, "on": True, "marker": 1},
+                 {"at_s": 3.0, "on": True, "marker": 2}]
+        self.assertEqual(levelmatch._swap_stomps(marks, ["DIST 1", "Squeak", "UpOctBSTR"]),
+                         [{"at_s": 1.0, "effect": "DIST 1", "on": True},
+                          {"at_s": 2.0, "effect": "Squeak", "on": True},
+                          {"at_s": 3.0, "effect": "UpOctBSTR", "on": True}])
+
+    def test_a_marker_past_the_stomp_effects_switches_nothing(self):
+        marks = [{"at_s": 1.0, "on": True, "marker": 2}]
+        self.assertEqual(levelmatch._swap_stomps(marks, ["DIST 1"]), [])
+
+    def test_an_old_mark_without_a_marker_switches_every_effect(self):
+        marks = [{"at_s": 1.0, "on": False}]
+        self.assertEqual(levelmatch._swap_stomps(marks, ["A", "B"]),
+                         [{"at_s": 1.0, "effect": "A", "on": False}, {"at_s": 1.0, "effect": "B", "on": False}])
+
+    def test_rare_hot_peaks_are_cut_at_full_scale(self):
+        x = np.full(100000, 0.5)
+        x[:5] = 1.5                                         # 5 of 100000 over: 0.005 %
+        y = levelmatch._gained(x, 0.0)
+        self.assertLessEqual(float(np.max(np.abs(y))), audio.HOT)
+        self.assertEqual(float(y[10]), 0.5)
+
+    def test_many_hot_peaks_still_refuse(self):
+        x = np.full(100000, 0.5)
+        x[:100] = 1.5                                       # 0.1 %: the playback gain is wrong
+        with self.assertRaises(ValueError):
+            levelmatch._gained(x, 0.0)
 
 
 if __name__ == "__main__":
