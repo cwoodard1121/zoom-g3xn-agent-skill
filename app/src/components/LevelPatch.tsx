@@ -144,7 +144,7 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
     : lm.clips.some((c) => c.name === name) ? `there's already a DI called ${name}: pick another name`
     : null;
   const recordWhy = split
-    ? rig.hiz_at === null ? "Measure the Hi-Z gain first." : rig.probed_at === null ? "Probe the loop first." : null
+    ? rig.probed_at === null ? "Probe the loop first." : null
     : rig.probed_at === null ? "Probe the loop first: Aux in, then Probe." : cableWhy(lm.cable, "guitar");
   const measureWhy =
     cableWhy(lm.cable, "aux") ??

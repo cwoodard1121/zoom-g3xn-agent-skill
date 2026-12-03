@@ -41,7 +41,9 @@ Level match (the app's Levels screen) walks Cameron's patches in order: the refe
 gig's songs, then his other patches. Each patch gets a DI recording, a measure of each version, his
 approval, then a save. Cameron sets the rig on the screen: the setup switch (One cable or Two channels)
 and the Guitar in and Aux in buttons. Ask him to press them: no tool sets them. The Two channels rig
-needs a one-time Hi-Z gain (level_match_hiz). Change one or two knobs per version, and say each change
+sets its playback level with a one-time Hi-Z gain (level_match_hiz), or, Cameron's way, with a take
+through the Hi-Z channel and a calibrate with solve "gain". level_match_tone says which half of a broken
+loop to fix. Change one or two knobs per version, and say each change
 in the pedal's words. Keep the level equal while Cameron judges tone. Play the whole take with its
 stomps, and let him judge the stomped part last. Call level_match_decisions before each new version, and
 save only what he approved. Read the PNG paths in a measure to see the waveform and the EQ. On the split
@@ -471,7 +473,8 @@ def level_match_setup(backup: str = "", gig: str = "", output_device: str = "", 
     device's name ("BenQ", "Rocksmith"). backup is a backup folder's name or path, and gig a saved gig's
     id: the queue is the reference, the gig's songs in set order, then the backup's other patches. A
     walk-through with work in it needs replace=true. Ask Cameron to press Guitar in or Aux in.
-    playback_gain_db is for the swap rig: the split rig takes its playback gain from the Hi-Z gain."""
+    playback_gain_db is for the swap rig: the split rig sets its own, from the Hi-Z gain or a calibrate
+    with solve "gain"."""
     rig = _given(output=output_device or None, input=input_device or None, playback_gain_db=playback_gain_db)
     if rig:
         reply = _lm("PUT", "/rig", rig)
@@ -505,8 +508,10 @@ def level_match_check(kind: str = "calibrate", clip: str = "", start_s: float = 
                       solve: str = "", wait: bool = True) -> dict:
     """Check the loop. kind "probe": test chirps for the delay, gain, noise, hum and echo, with the aux
     in. kind "calibrate": play a DI excerpt (clip, from start_s for seconds; seconds 0 to its end) and
-    solve the playback gain (solve "gain", the swap rig) or the recorder offset (solve "offset": after
-    the monitor dial moved, and always on the split rig). Measure waits for a passing calibrate."""
+    solve the playback gain (solve "gain") or the recorder offset (solve "offset": after the monitor dial
+    moved). solve defaults to "gain" until the playback gain is solved on the rig. On the split rig a
+    gain solve plays a Hi-Z take through the Empty patch and stands in for the Hi-Z gain. Measure waits
+    for a passing calibrate."""
     if kind == "probe":
         started = _lm("POST", "/probe", {})
     elif kind == "calibrate":

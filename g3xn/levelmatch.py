@@ -53,7 +53,7 @@ QUIET_LU = -1.0             # at patch volume 120 and this far under the referen
 PEDAL_SECONDS = 30          # the longest a short pedal job may take
 REF_DECISION = "approved in the trial on 2026-12-02"
 NO_SOUND = "level match has no sound here: "
-SPLIT_GAIN = "the split rig takes its playback gain from the Hi-Z channel: measure the Hi-Z gain again"
+SPLIT_GAIN = "the split rig sets its playback gain itself: measure the Hi-Z gain, or calibrate with solve gain"
 WORK_IN_IT = "the walk-through already has work in it: send replace=true to start again (the old session is kept)"
 ORDER = "save or remove %s first: slots follow the set order (or send slot)"
 OUT_OF_VOLUME = ("patch volume is at 120 and it is still %.1f LU quiet: lower the set and raise a level effect "
@@ -108,11 +108,10 @@ SAY_CABLE = "say which cable is in first: Guitar in or Aux in"
 GUITAR_IS_IN = "the guitar is plugged in: put the aux cable in the pedal input, then press Aux in"
 AUX_IS_IN = "the aux cable is plugged in: plug the guitar into the pedal, then press Guitar in"
 PROBE_FIRST = "probe the loop first: the %s is not checked yet"
-NO_HIZ = "measure the Hi-Z gain first"
+NO_LEVEL = "set the playback level first: measure the Hi-Z gain, or calibrate with solve gain"
 HIZ_SWAP = "the Hi-Z gain is for the split rig: switch the rig to two channels"
 LISTEN_SPLIT = "Listen needs the guitar in the pedal: switch the rig to one cable"
 SPLIT_PATCH = "the split rig records a DI for one patch: send patch"
-SPLIT_SOLVE = "the split rig takes its playback gain from the Hi-Z channel: use solve offset"
 GAIN_FIRST = "calibrate with solve gain first: the playback gain is not solved on this rig"
 NOT_CALIBRATED = "calibrate the loop first (aux in, the DI patch)"
 NO_DI = "%s has no DI yet: record one with the guitar in"
@@ -127,8 +126,8 @@ NOTHING_BACK = "nothing came back from the pedal: check the aux cable, the pedal
 NOTHING_HIZ = "nothing came back through the Hi-Z channel: plug the aux into the Hi-Z channel, not the pedal"
 NOTHING_HEARD = "no sound for 900 s: nothing was recorded"
 UNKNOWN_DIAL = "recorded at an unknown monitor dial: record it again"
-DIAL_MOVED = ("the monitor dial moved by %+.1f dB since the Hi-Z gain: put it back, or measure the Hi-Z gain again "
-              "and record the DIs again")
+DIAL_MOVED = ("the monitor dial moved by %+.1f dB since the playback level was set: put it back, or set it again "
+              "(Hi-Z gain, or calibrate with Gain) and record the DIs again")
 SPLIT_RESPONSE = "the Hi-Z channel and the pedal channel differ: check both channels' EQ is flat"
 DI_CLIPPED = "the DI clipped %d samples: turn the monitor dial down, calibrate (offset), and record it again"
 DI_NOISE = ("the DI has %.0f dBFS of noise under the playing: check the pedal's mixer channel is silent and no "
@@ -156,7 +155,7 @@ def fresh_rig():
     """The rig before anything is set or measured."""
     return {"setup": "swap", "output": "BenQ", "input": "Rocksmith", "playback_gain_db": 0.0, "offset_db": 0.0,
             "delay_ms": None, "baseline_slope": None, "calibrated_at": None, "probed_at": None, "hiz_gain_db": None,
-            "hiz_at": None, "loop_db": None, "dial_at": None, "checks": []}
+            "hiz_at": None, "gain_at": None, "loop_db": None, "dial_at": None, "checks": []}
 
 
 class LevelMatch:
@@ -410,7 +409,7 @@ class LevelMatch:
                     raise ValueError("name the %s device: part of its name is enough" % key)
 
             if setup is not None and setup != rig["setup"]:
-                rig.update(setup=setup, calibrated_at=None, probed_at=None, offset_db=0.0,
+                rig.update(setup=setup, calibrated_at=None, probed_at=None, gain_at=None, offset_db=0.0,
                            checks=[c for c in rig["checks"] if c["kind"] not in ("probe", "calibrate")])
                 self._cable = None
                 if split and rig["hiz_at"] is not None:
@@ -642,21 +641,22 @@ class LevelMatch:
     def calibrate(self, clip=None, start_s=5.0, seconds=15.0, solve=None):
         """Play a DI excerpt through the loop and solve the playback gain or the recorder offset (an LmJob;
         result LmCalibration). clip defaults to the newest clip of the rig's setup; seconds 0 plays to its
-        end. solve: on the swap rig "gain" until a calibrate ran, then "offset"; on the split rig "offset"."""
+        end. solve: "gain" until the playback gain is solved on this rig, then "offset". On the swap rig a
+        calibrate solves it. On the split rig a Hi-Z gain or a calibrate with solve gain does: Cameron's way
+        (2026-12-03) is a take through the Hi-Z channel, played back through the Empty patch."""
         with self._lock:
             rig = self.session["rig"]
             split = rig["setup"] == "split"
             self._ready()
             self._cable_is("aux")
-            if split and solve == "gain":
-                raise ValueError(SPLIT_SOLVE)
-            solve = solve or ("gain" if not split and rig["calibrated_at"] is None else "offset")
+            level = self._has_level()
+            solve = solve or ("offset" if level else "gain")
             if solve not in ("gain", "offset"):
                 raise ValueError("solve is gain or offset")
-            if solve == "offset" and not split and rig["calibrated_at"] is None:
+            if solve == "offset" and not level:
+                if split:
+                    raise PedalError(NO_LEVEL)
                 raise ValueError(GAIN_FIRST)
-            if split and rig["hiz_at"] is None:
-                raise PedalError(NO_HIZ)
             if clip is None:
                 mine = [c["name"] for c in self._clips() if c["setup"] == rig["setup"]]
                 if not mine:
@@ -687,8 +687,7 @@ class LevelMatch:
             self._cable_is("guitar")
             if rig["probed_at"] is None:
                 raise PedalError(PROBE_FIRST % ("mute" if split else "marker"))
-            if split and rig["hiz_at"] is None:
-                raise PedalError(NO_HIZ)
+            # No Hi-Z gain needed on the split rig: a calibrate with solve gain plays a take, so the take comes first.
             p = self._find(pid) if pid else None
             stored = None
             if split:
@@ -842,7 +841,7 @@ class LevelMatch:
             rig = self.session["rig"]
             if passed:
                 moved = rig["hiz_gain_db"] is not None and abs(gain_db - rig["hiz_gain_db"]) > SAME_DB
-                rig.update(hiz_gain_db=gain_db, playback_gain_db=-gain_db, hiz_at=now, calibrated_at=None,
+                rig.update(hiz_gain_db=gain_db, playback_gain_db=-gain_db, hiz_at=now, gain_at=None, calibrated_at=None,
                            loop_db=None, dial_at=None, probed_at=None)     # the aux moves back: probe again
                 if moved:
                     self._flag("split", lambda at: at < now)
@@ -934,7 +933,7 @@ class LevelMatch:
         if not split:
             checks.append(_marker_check("calibrate", marker_db))
         loop_gain = rel - gain - c                       # the return against the sent signal
-        if split and rig["loop_db"] is not None:
+        if split and rig["loop_db"] is not None and solve == "offset":    # a gain solve sets the level, and loop_db
             checks.append(_dial_check("calibrate", loop_gain, rig["loop_db"]))
         passed = all(ch["passed"] for ch in checks)
         take_path = self._path("takes", "calibrate", time.strftime(STAMP) + ".wav")
@@ -957,9 +956,14 @@ class LevelMatch:
                 if solve == "offset" and not split and abs(offset - live["offset_db"]) > SAME_DB:
                     previous = live["calibrated_at"]
                     self._flag("swap", lambda at: at > previous)
+                if split and solve == "gain" and live["gain_at"] is not None \
+                        and abs(gain - live["playback_gain_db"]) > SAME_DB:
+                    self._flag("split", lambda at: at < now)      # the level moved: every take so far is off it
                 live.update(playback_gain_db=gain, offset_db=offset, delay_ms=result["delay_ms"],
                             baseline_slope=result["baseline_slope"], calibrated_at=now)
-                if split and live["loop_db"] is None:
+                if split and solve == "gain":
+                    live["gain_at"] = now
+                if split and (live["loop_db"] is None or solve == "gain"):
                     live.update(loop_db=_r2(loop_gain), dial_at=now)
             self._checked("calibrate", checks, now)
             self._changed(None)
@@ -1473,11 +1477,19 @@ class LevelMatch:
                 for key, label in STEPS]
 
     def _is_calibrated(self):
-        """The calibrate step is done: rig.calibrated_at is set, every calibrate check passed, and on the
-        split rig the Hi-Z gain is measured."""
+        """The calibrate step is done: rig.calibrated_at is set, every calibrate check passed, and the
+        playback gain is solved on this rig (_has_level)."""
         rig = self.session["rig"]
-        return (rig["calibrated_at"] is not None and (rig["setup"] == "swap" or rig["hiz_at"] is not None)
+        return (rig["calibrated_at"] is not None and self._has_level()
                 and all(c["passed"] for c in rig["checks"] if c["kind"] == "calibrate"))
+
+    def _has_level(self):
+        """The playback gain is solved on this rig. Swap: a calibrate passed (calibrated_at). Split: a Hi-Z gain
+        (hiz_at) or a calibrate with solve gain (gain_at) passed. Either one sets the split playback level."""
+        rig = self.session["rig"]
+        if rig["setup"] == "split":
+            return rig["hiz_at"] is not None or rig["gain_at"] is not None
+        return rig["calibrated_at"] is not None
 
     def _reference_measure(self):
         """The measure of ref's approved version, while its clip is from the rig's setup. Else None."""
@@ -1828,7 +1840,7 @@ def _mute_check(mute_db):
 def _dial_check(kind, loop_db, kept_db):
     """The split rig's dial check: the loop gain now against rig.loop_db."""
     moved = loop_db - kept_db
-    return _check(kind, "dial", abs(moved) <= SAME_DB, "the monitor dial is where the Hi-Z gain left it",
+    return _check(kind, "dial", abs(moved) <= SAME_DB, "the monitor dial is where the playback level left it",
                   DIAL_MOVED % moved)
 
 

@@ -27,11 +27,15 @@ if HAVE_NUMPY:
 
 FRESH_RIG = {"setup": "swap", "output": "BenQ", "input": "Rocksmith", "playback_gain_db": 0.0, "offset_db": 0.0,
              "delay_ms": None, "baseline_slope": None, "calibrated_at": None, "probed_at": None, "hiz_gain_db": None,
-             "hiz_at": None, "loop_db": None, "dial_at": None, "checks": []}
+             "hiz_at": None, "gain_at": None, "loop_db": None, "dial_at": None, "checks": []}
 ORDER = "save or remove p107 first: slots follow the set order (or send slot)"
 UNKNOWN_DIAL = "recorded at an unknown monitor dial: record it again"
 NOTHING_BACK = "nothing came back from the pedal: check the aux cable, the pedal's output and the monitor dial"
 OTHER_RIG = "a was recorded on the swap rig: record it again, or switch the rig back"
+SCRATCH_TAKEN = ("scratch slot 150 holds 'UTB v2': press Clear the scratch slot (a copy is kept) or pick another "
+                 "scratch slot")
+DIAL_MOVED = ("the monitor dial moved by %+.1f dB since the playback level was set: put it back, or set it again "
+              "(Hi-Z gain, or calibrate with Gain) and record the DIs again")
 METRICS = {"loudness_lufs", "vu_db", "vu_top_db", "peak_db", "peak_raw_db", "crest_db", "clipped", "offset_db",
            "vs_di", "vs_reference_lu", "squash", "delay_ms", "drift_ms", "null_db", "eq_vs_di"}
 
@@ -428,7 +432,7 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(state["rig"]["checks"], [hiz])        # the other rig's probe and calibrate checks go
         refusals = [({"cable": "aux"}, "app", "the split rig has no cable to move"),
                     ({"playback_gain_db": 3.0}, "app",
-                     "the split rig takes its playback gain from the Hi-Z channel: measure the Hi-Z gain again"),
+                     "the split rig sets its playback gain itself: measure the Hi-Z gain, or calibrate with solve gain"),
                     ({"setup": "swap"}, "claude", "Cameron sets the rig setup on the Levels screen"),
                     ({"setup": "x"}, "app", "the rig setup is swap or split")]
         for body, source, text in refusals:
@@ -446,7 +450,7 @@ class StoreTest(unittest.TestCase):
                          (None, None, -6.0))
         with self.assertRaises(ValueError) as ctx:
             self.lm.set_rig(setup="split", playback_gain_db=3.0)
-        self.assertIn("the split rig takes its playback gain", str(ctx.exception))
+        self.assertIn("the split rig sets its playback gain itself", str(ctx.exception))
         self.assertEqual(self.lm.state()["rig"]["setup"], "swap")
 
         self.build()
@@ -1388,14 +1392,16 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(str(ctx.exception), "probe the loop first: the mute is not checked yet")
         probe = self.result(self.lm.probe())                        # the split rig has no cable to say
         self.assertTrue(probe["passed"], probe["checks"])
-        for call in (lambda: self.lm.record("x", pid="p107"), self.lm.calibrate):
+        # Rig event C: no Hi-Z gain yet. An offset solve waits for the playback level, and a calibrate by gain
+        # waits only for a take: Record needs no Hi-Z gain, because the take comes first.
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.calibrate(solve="offset")
+        self.assertEqual(str(ctx.exception), "set the playback level first: measure the Hi-Z gain, or calibrate "
+                                             "with solve gain")
+        for call in (self.lm.calibrate, lambda: self.lm.calibrate(solve="gain")):
             with self.assertRaises(PedalError) as ctx:
                 call()
-            self.assertEqual(str(ctx.exception), "measure the Hi-Z gain first")
-        with self.assertRaises(ValueError) as ctx:
-            self.lm.calibrate(solve="gain")
-        self.assertEqual(str(ctx.exception),
-                         "the split rig takes its playback gain from the Hi-Z channel: use solve offset")
+            self.assertEqual(str(ctx.exception), "record a DI on the split rig first: calibrate plays one")
         with self.assertRaises(PedalError) as ctx:
             self.lm.listen("p107")
         self.assertEqual(str(ctx.exception), "Listen needs the guitar in the pedal: switch the rig to one cable")
@@ -1547,6 +1553,72 @@ class EngineTest(unittest.TestCase):
         measure = self.measure()["measure"]
         self.assertAlmostEqual(measure["metrics"]["vs_di"]["level_db"], 6.0, delta=0.2)
 
+    def split_by_gain(self):
+        """Cameron's split rig (rig event C), with no Hi-Z gain step: the Hi-Z channel and the pedal channel both
+        at +6 dB. A passing probe, a take for p107, then a passing calibrate that solves the gain. Returns it. The
+        guitar plays 12 dB softer, so the first gain pass at 0 dB does not clip on the +6 dB pedal channel."""
+        self.hiz = lambda x: x * 2 * self.dial
+        self.guitar = self.guitar / 4
+        self.process = self.gain(6.0)
+        self.lm.set_rig(setup="split")
+        probe = self.result(self.lm.probe())
+        self.assertTrue(probe["passed"], probe["checks"])
+        self.record("b")
+        calibration = self.result(self.lm.calibrate())
+        self.assertTrue(calibration["passed"], calibration["checks"])
+        return calibration
+
+    def test_split_calibrate_by_gain_stands_in_for_the_hiz_gain(self):
+        calibration = self.split_by_gain()
+        self.assertEqual((calibration["solve"], calibration["marker_db"]), ("gain", None))
+        self.assertEqual([c["name"] for c in calibration["checks"]], ["level", "clipping", "response", "null"])
+        self.assertAlmostEqual(calibration["playback_gain_db"], -6.0, delta=0.1)
+        self.assertEqual(calibration["offset_db"], 0.0)
+        rig = self.rig()
+        self.assertIsNone(rig["hiz_at"])
+        self.assertIsNotNone(rig["gain_at"])
+        self.assertAlmostEqual(rig["playback_gain_db"], -6.0, delta=0.1)
+        self.assertAlmostEqual(rig["loop_db"], 6.0, delta=0.1)
+        self.assertEqual(self.steps("p107")["calibrate"], "done")
+        measure = self.measure()["measure"]                         # v1 is AYGBMG at volume 106
+        self.assertAlmostEqual(measure["metrics"]["vs_di"]["level_db"], 6.0, delta=0.2)
+        self.record("c", pid="p106")                                # Record needs the probe only
+        again = self.result(self.lm.calibrate(clip="c"))            # then the offset by default, with its dial check
+        self.assertTrue(again["passed"], again["checks"])
+        self.assertEqual(again["solve"], "offset")
+        self.assertIn("dial", [c["name"] for c in again["checks"]])
+        self.aux = "hiz"                                            # a Hi-Z gain takes over the playback level
+        self.assertTrue(self.result(self.lm.hiz())["passed"])
+        self.assertEqual([self.rig()[k] for k in ("gain_at", "calibrated_at")], [None, None])
+        self.assertAlmostEqual(self.rig()["playback_gain_db"], -6.02, delta=0.1)
+
+    def test_split_gain_solve_again_after_the_knob_moves(self):
+        self.split_by_gain()
+        self.dial = 10 ** (-3 / 20)                                 # a monitor knob moves
+        failed = self.result(self.lm.calibrate())
+        self.assertEqual([(c["passed"], c["text"]) for c in failed["checks"] if c["name"] == "dial"],
+                         [(False, DIAL_MOVED % -3.0)])
+        self.assertIsNone(self.rig()["calibrated_at"])
+        solved = self.result(self.lm.calibrate(solve="gain"))       # no dial check: the gain solve sets the level again
+        self.assertTrue(solved["passed"], solved["checks"])
+        self.assertNotIn("dial", [c["name"] for c in solved["checks"]])
+        rig = self.rig()
+        self.assertAlmostEqual(rig["playback_gain_db"], -3.0, delta=0.1)
+        self.assertAlmostEqual(rig["loop_db"], 3.0, delta=0.1)
+        self.assertIsNotNone(rig["calibrated_at"])
+        self.assertIn(UNKNOWN_DIAL, self.clips()["b"]["problems"])  # taken at the old dial
+        self.assertTrue(self.result(self.lm.probe())["passed"])     # the dial check reads the new loop gain
+
+    def test_setup_change_forgets_the_gain_solve(self):
+        self.split_by_gain()
+        self.lm.set_rig(setup="swap")
+        self.lm.set_rig(setup="split")
+        rig = self.rig()
+        self.assertEqual([rig[k] for k in ("gain_at", "calibrated_at")], [None, None])
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.calibrate(solve="offset")
+        self.assertTrue(str(ctx.exception).startswith("set the playback level first"))
+
     def test_dial_move_fails_the_dial_check(self):
         self.split_first()
         self.record("b")
@@ -1555,8 +1627,7 @@ class EngineTest(unittest.TestCase):
         self.record("c", pid="p106")                                # the probe still stands
         calibration = self.result(self.lm.calibrate(clip="c"))
         self.assertEqual([(c["passed"], c["text"]) for c in calibration["checks"] if c["name"] == "dial"],
-                         [(False, "the monitor dial moved by -3.0 dB since the Hi-Z gain: put it back, or measure the "
-                                  "Hi-Z gain again and record the DIs again")])
+                         [(False, DIAL_MOVED % -3.0)])
         self.assertEqual([self.rig()[k] for k in ("calibrated_at", "probed_at")], [None, None])
         clips = self.clips()
         self.assertIn(UNKNOWN_DIAL, clips["c"]["problems"])

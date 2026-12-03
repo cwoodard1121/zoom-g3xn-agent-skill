@@ -314,7 +314,7 @@ export interface LmRig {
   setup: LmSetup; // kept in session.json, unlike the cable
   output: string; // part of a WASAPI output name: "BenQ"
   input: string; // part of a WASAPI input name: "Rocksmith"
-  playback_gain_db: number; // added to the DI before it goes out; split: -hiz_gain_db, never set by hand
+  playback_gain_db: number; // added to the DI before it goes out; split: from the Hi-Z gain or a gain solve, never by hand
   offset_db: number; // added to every level the recorder reads; split: Hi-Z channel gain over pedal channel gain
   delay_ms: number | null; // round trip, from the last calibrate
   baseline_slope: number | null; // the DI patch's squash slope; split: the Empty patch's
@@ -322,6 +322,7 @@ export interface LmRig {
   probed_at: number | null; // set only by a probe whose checks all passed; cleared by a failed dial check
   hiz_gain_db: number | null; // split: the Hi-Z channel's return against the sent signal
   hiz_at: number | null; // set only by a Hi-Z gain whose checks all passed
+  gain_at: number | null; // split: the last passing calibrate with solve gain; it sets the playback level as hiz_at does
   loop_db: number | null; // split: the pedal channel's loop gain, from the first passing calibrate after a Hi-Z gain
   dial_at: number | null; // split: the last passed dial check, or the calibrate that stored loop_db
   checks: LmCheck[]; // from the last probe, the last calibrate and the last Hi-Z gain
@@ -531,7 +532,7 @@ export interface LmTone {
 
 export interface LmCalibration {
   clip: string;
-  solve: "gain" | "offset"; // always "offset" on the split rig
+  solve: "gain" | "offset"; // "gain" until the rig's playback gain is solved
   playback_gain_db: number;
   offset_db: number;
   delay_ms: number;

@@ -217,8 +217,8 @@ class SplitToolsTest(AsCameron, unittest.TestCase):
         state = mcp_server.level_match_status()
         self.assertEqual((state["rig"]["setup"], state["cable"]), ("split", "split"))
         self.assertEqual(mcp_server.level_match_setup(playback_gain_db=3),
-                         {"error": "the split rig takes its playback gain from the Hi-Z channel: "
-                                   "measure the Hi-Z gain again"})
+                         {"error": "the split rig sets its playback gain itself: measure the Hi-Z gain, or "
+                                   "calibrate with solve gain"})
         for name in TOOLS:
             self.assertFalse({"setup", "cable"} & set(inspect.signature(getattr(mcp_server, name)).parameters), name)
 

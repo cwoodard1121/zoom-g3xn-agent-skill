@@ -142,11 +142,11 @@ class RoutesTest(Calls, unittest.TestCase):
         lm_fixtures.use_fake_sd(self)
         self.backup = lm_fixtures.backup_folder(self)
         self.vp = lm_fixtures.utb_pedal()
-        self.speed, self.guitar = 8, None
+        self.speed, self.guitar, self.hiz = 8, None, None
         self.url = lm_daemon(self, self.vp, self.make_loop)
 
     def make_loop(self, output, input):
-        return SimLoop(self.vp, process=lm_fixtures.volume_gain, guitar=self.guitar, speed=self.speed)
+        return SimLoop(self.vp, process=lm_fixtures.volume_gain, guitar=self.guitar, speed=self.speed, hiz=self.hiz)
 
     def build(self):
         build_queue(self.url, self.backup)
@@ -201,6 +201,22 @@ class RoutesTest(Calls, unittest.TestCase):
         self.assertEqual(self.ok("GET", LM + "/job"), {"job": None, "last": None})     # nothing started
         self.ready()
         self.refused("POST", LM + "/patches/p106/measure", {}, 409, "p106 has no DI yet")
+
+    def test_split_calibrate_by_gain(self):
+        # Rig event C, Cameron's method: no Hi-Z gain step. Record a take, then calibrate with Gain.
+        self.build()
+        self.hiz, self.guitar = (lambda x: x * 2), lm_fixtures.synthetic_di(8) / 4
+        self.ok("PUT", LM + "/rig", {"setup": "split"})
+        self.refused("POST", LM + "/calibrate", {"solve": "offset"}, 409, "set the playback level first")
+        probe = self.result(self.ok("POST", LM + "/probe", {}))
+        self.assertTrue(probe["passed"], probe["checks"])
+        self.record("utb", pid="ref")
+        calibration = self.result(self.ok("POST", LM + "/calibrate", {"start_s": 0, "seconds": 0}))
+        self.assertTrue(calibration["passed"], calibration["checks"])
+        self.assertEqual(calibration["solve"], "gain")
+        rig = self.ok("GET", LM)["rig"]
+        self.assertEqual((rig["hiz_at"], rig["gain_at"] is not None), (None, True))
+        self.assertEqual(self.measure("ref")["n"], 1)
 
     def test_tone_needs_no_cable_and_no_queue(self):
         job = self.ok("POST", LM + "/tone", {})
@@ -473,13 +489,12 @@ class SplitRoutesTest(Calls, unittest.TestCase):
         self.assertEqual(self.ok("GET", LM)["cable"], "split")
         self.refused("PUT", LM + "/rig", {"cable": "aux"}, 400, "the split rig has no cable to move")
         self.refused("PUT", LM + "/rig", {"playback_gain_db": 3}, 400,
-                     "the split rig takes its playback gain from the Hi-Z channel: measure the Hi-Z gain again")
+                     "the split rig sets its playback gain itself: measure the Hi-Z gain, or calibrate with solve gain")
         self.assertEqual(self.ok("GET", LM)["rig"]["playback_gain_db"], state["rig"]["playback_gain_db"])
         self.refused("POST", LM + "/patches/p107/listen", {}, 409,
                      "Listen needs the guitar in the pedal: switch the rig to one cable")
         self.refused("POST", LM + "/record", {"clip": "x"}, 400, "the split rig records a DI for one patch: send patch")
-        self.refused("POST", LM + "/calibrate", {"solve": "gain"}, 400,
-                     "the split rig takes its playback gain from the Hi-Z channel: use solve offset")
+        self.refused("POST", LM + "/calibrate", {"solve": "loud"}, 400, "solve is gain or offset")
 
     def test_hiz_probe_record_calibrate_measure(self):
         self.ok("PUT", LM + "/rig", {"setup": "split"})

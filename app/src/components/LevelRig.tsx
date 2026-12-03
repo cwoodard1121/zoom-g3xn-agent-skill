@@ -21,7 +21,7 @@ const CHECKS = [
 ] as const;
 const METER = Array.from({ length: 30 }, (_, i) => -60 + 2 * i); // each segment's floor, in dBFS
 const NO_GAIN = "calibrate with solve gain first: the playback gain is not solved on this rig";
-const NO_HIZ = "measure the Hi-Z gain first";
+const NO_LEVEL = "set the playback level first: measure the Hi-Z gain, or calibrate with solve gain";
 
 /** A dB number with its sign, and a true minus. */
 export const signed = (x: number, digits = 1) => `${x < 0 ? "−" : "+"}${Math.abs(x).toFixed(digits)}`;
@@ -71,12 +71,13 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
   const auxWhy = cableWhy(lm.cable, "aux");
   const calibrateWhy =
     auxWhy ??
-    (split && rig.hiz_at === null ? NO_HIZ
-      : !lm.clips.some((c) => c.setup === rig.setup) ? `record a DI on the ${rig.setup} rig first: calibrate plays one`
-      : null);
+    (!lm.clips.some((c) => c.setup === rig.setup) ? `record a DI on the ${rig.setup} rig first: calibrate plays one` : null);
   const usable = (c: LmClip) => c.clipped === 0 && c.setup === rig.setup;
   const clipName = lm.clips.some((c) => c.name === clip && usable(c)) ? clip : "";
-  const solve = split ? "offset" : rig.calibrated_at === null ? "gain" : solvePick;
+  // The playback gain is solved on this rig. Split: a Hi-Z gain or a calibrate with Gain set it. Until then
+  // Calibrate solves the gain.
+  const hasLevel = split ? rig.hiz_at !== null || rig.gain_at !== null : rig.calibrated_at !== null;
+  const solve = hasLevel ? solvePick : "gain";
   const calibrate = () =>
     act(() => api.lmCalibrate({ clip: clipName || undefined, start_s: Number(start), seconds: Number(length), solve }));
 
@@ -103,7 +104,7 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
                 setup !== rig.setup &&
                 setRig({ setup }, (s) =>
                   setup === "swap" ? "One cable. Press Guitar in or Aux in."
-                  : s.rig.hiz_at === null ? "Two channels. Hi-Z gain first, then Probe."
+                  : s.rig.hiz_at === null ? "Two channels. Probe, record a take, then calibrate with Gain (or measure the Hi-Z gain)."
                   : "Two channels. Probe, then record.")
               }
             >
@@ -179,19 +180,17 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
         <button className="button" disabled={busy} title="A 440 Hz tone through the pedal. It says which half of the loop is broken." onClick={() => act(() => api.lmTone())}>
           Test tone
         </button>
-        {!split && (
-          <span className="segmented" role="group" aria-label="Solve">
-            <button aria-pressed={solve === "gain"} onClick={() => setSolvePick("gain")}>Gain</button>
-            <button
-              aria-pressed={solve === "offset"}
-              disabled={rig.calibrated_at === null}
-              title={rig.calibrated_at === null ? NO_GAIN : undefined}
-              onClick={() => setSolvePick("offset")}
-            >
-              Offset
-            </button>
-          </span>
-        )}
+        <span className="segmented" role="group" aria-label="Solve">
+          <button aria-pressed={solve === "gain"} onClick={() => setSolvePick("gain")}>Gain</button>
+          <button
+            aria-pressed={solve === "offset"}
+            disabled={!hasLevel}
+            title={hasLevel ? undefined : split ? NO_LEVEL : NO_GAIN}
+            onClick={() => setSolvePick("offset")}
+          >
+            Offset
+          </button>
+        </span>
         <label className="field">
           <span>DI</span>
           <select value={clipName} onChange={(e) => setClip(e.target.value)}>
@@ -219,7 +218,11 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
           {auxWhy ? `Probe and Calibrate: ${auxWhy}.` : `Calibrate: ${calibrateWhy}.`}
         </p>
       )}
-      {!split && <p className="lm-hint">After the monitor dial moves, calibrate with Offset before you record another DI.</p>}
+      {split ? (
+        <p className="lm-hint">Hi-Z gain, or record a take and calibrate with Gain: both set the playback level</p>
+      ) : (
+        <p className="lm-hint">After the monitor dial moves, calibrate with Offset before you record another DI.</p>
+      )}
 
       <div className="lm-checks">
         {CHECKS.map(({ kind, label }) => {
