@@ -897,7 +897,7 @@ class LevelMatch:
                     and not (only_missing and self._has_di(p))]
             if not pids:
                 raise PedalError(NOTHING_TO_RECORD)
-            info = dict(setup=rig["setup"], offset_db=0.0 if split else rig["offset_db"])
+            info = dict(setup=rig["setup"], offset_db=0.0 if split or DI_VIA_HIZ else rig["offset_db"])
             first = dict(self._song_fields(pids, 0), phase="lead", seconds_left=_r1(lead), peak_db=None,
                          too_hot=None, takes=[])
             p = self._find(pids[0])

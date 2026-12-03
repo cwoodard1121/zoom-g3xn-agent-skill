@@ -1,23 +1,55 @@
-// Level match: every song as loud as the UTB strum, one patch at a time. The rig bar on top, the
-// queue on the left and the open patch on the right.
+// Level match: every song as loud as the UTB strum, one patch at a time. Two pages, one for each cable
+// in the pedal input. Guitar in: record the DIs (one, or all in one go) and listen. Aux in: the loop,
+// play through and the numbers, and the decision. Each page has the queue on the left and the open
+// patch on the right. Record all is a third page of its own.
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import type {
-  Backup, LevelMatch as LmState, LmCalibration, LmCheck, LmClip, LmHiz, LmJobKind, LmListen, LmProbe, LmTone, LmVersion,
+  Backup, LevelMatch as LmState, LmCalibration, LmCheck, LmClip, LmHiz, LmJobKind, LmListen, LmProbe, LmRecordAll, LmTone,
+  LmVersion,
 } from "../api";
 import { LevelPatch, STATUS } from "../components/LevelPatch";
-import { LevelRig, signed } from "../components/LevelRig";
+import { AuxRig, CableBar, JobBar, RECORD_ALL_HREF, signed } from "../components/LevelRig";
 import { usePedal } from "../pedal";
+import { RecordAll } from "./RecordAll";
 
 const BACKUP = "2026-12-02_194655"; // every patch from before the wipe
 const GIG = "HALOWEEN";
 const HAS_WORK = "the walk-through already has work in it";
+type Side = "guitar" | "aux";
+const SIDES: Record<Side, { tab: string; sub: string; title: string; what: string }> = {
+  guitar: {
+    tab: "Guitar in",
+    sub: "Record the DIs",
+    title: "Guitar in: record the DIs",
+    what: "The guitar goes into the pedal. Record each song's DI here, one at a time or all in one go. Listen plays your guitar live through a version.",
+  },
+  aux: {
+    tab: "Aux in",
+    sub: "Play through and measure",
+    title: "Aux in: play through and measure",
+    what: "The aux cable goes into the pedal input. Probe and calibrate the loop, then play each song's DI through its patch and compare the numbers.",
+  },
+};
+
+/** The page inside Levels: "guitar", "aux" or "record-all" from "#levels/aux", "" for "#levels". It follows the hash. */
+function useSubPage(): string {
+  const read = () => location.hash.slice(1).split("/")[1] ?? "";
+  const [page, setPage] = useState(read);
+  useEffect(() => {
+    const onHash = () => setPage(read());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  return page;
+}
 
 export function LevelMatch() {
   const { linked, status, model, levelmatch, say } = usePedal();
   const [lm, setLm] = useState<LmState | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
   const [rebuilding, setRebuilding] = useState(false); // the start panel, once a queue exists
+  const page = useSubPage();
 
   // Read again on every change. A reply that comes back after a newer read started is dropped:
   // `changed` and `done` arrive together, and an older reply still shows the finished job.
@@ -63,6 +95,26 @@ export function LevelMatch() {
   // The patch on screen: the one picked here, else the session's, else the first in the queue.
   const open = [current, lm?.current].find((id) => id && lm?.queue.some((p) => p.id === id)) ?? lm?.queue[0]?.id ?? null;
 
+  if (page === "record-all") {
+    return (
+      <section aria-labelledby="all-title" className="lm-all">
+        <p><a className="button" href="#levels/guitar">Back to Guitar in</a></p>
+        <h1 id="all-title" className="view-title">Record all</h1>
+        <p className="view-sub">A DI for every song, one after another. Guitar in the pedal, guitar volume at 9.</p>
+        {guard ? (
+          <p className="empty vfd">{guard}</p>
+        ) : !lm ? (
+          <p className="empty">Reading the walk-through…</p>
+        ) : (
+          <RecordAll lm={lm} onState={setLm} />
+        )}
+      </section>
+    );
+  }
+
+  // "#levels" opens the page of the cable that is in, Guitar in when none is said.
+  const side: Side = page === "aux" || page === "guitar" ? page : lm?.cable === "aux" ? "aux" : "guitar";
+
   return (
     <section aria-labelledby="levels-title">
       <h1 id="levels-title" className="view-title">Level match</h1>
@@ -73,26 +125,53 @@ export function LevelMatch() {
         <p className="empty">Reading the walk-through…</p>
       ) : (
         <>
-          <LevelRig lm={lm} onState={setLm} />
-          <div className="levels">
-            <div>
-              {lm.queue.length > 0 && <QueueList lm={lm} current={open} onPick={pick} />}
-              {!!lm.source?.skipped.length && <p className="lm-hint">Not in the backup: {lm.source.skipped.join(", ")}</p>}
-              {lm.queue.length === 0 || rebuilding ? (
-                <StartPanel
-                  onState={(s) => {
-                    setLm(s);
-                    setRebuilding(false);
-                  }}
-                />
+          <nav className="lm-sides" aria-label="Levels pages">
+            {(Object.keys(SIDES) as Side[]).map((key) => (
+              <a key={key} href={`#levels/${key}`} className={`lm-side-tab lm-side-${key}`} aria-current={side === key ? "page" : undefined}>
+                <b>{SIDES[key].tab}</b>
+                <small>{SIDES[key].sub}</small>
+              </a>
+            ))}
+          </nav>
+          <div className={`lm-side lm-side-${side}`}>
+            <header className="lm-side-head">
+              <h2>{SIDES[side].title}</h2>
+              <p>{SIDES[side].what}</p>
+            </header>
+            <CableBar lm={lm} need={side} onState={setLm} />
+            {side === "guitar" ? (
+              <div className="lm-row lm-all-entry">
+                <a className="button primary" href={RECORD_ALL_HREF}>Record all songs</a>
+                <p className="lm-hint">Record a DI for every song in one go, on a page of its own.</p>
+              </div>
+            ) : (
+              <AuxRig lm={lm} onState={setLm} />
+            )}
+            <JobBar lm={lm} onState={setLm} />
+            <div className="levels">
+              <div>
+                {lm.queue.length > 0 && <QueueList lm={lm} current={open} onPick={pick} />}
+                {!!lm.source?.skipped.length && <p className="lm-hint">Not in the backup: {lm.source.skipped.join(", ")}</p>}
+                {lm.queue.length === 0 || rebuilding ? (
+                  <StartPanel
+                    onState={(s) => {
+                      setLm(s);
+                      setRebuilding(false);
+                    }}
+                  />
+                ) : (
+                  <button className="link-button" onClick={() => setRebuilding(true)}>Build the queue again</button>
+                )}
+                {rebuilding && lm.queue.length > 0 && (
+                  <button className="link-button" onClick={() => setRebuilding(false)}>Keep this queue</button>
+                )}
+              </div>
+              {open ? (
+                <LevelPatch key={open} id={open} lm={lm} side={side} />
               ) : (
-                <button className="link-button" onClick={() => setRebuilding(true)}>Build the queue again</button>
-              )}
-              {rebuilding && lm.queue.length > 0 && (
-                <button className="link-button" onClick={() => setRebuilding(false)}>Keep this queue</button>
+                <p className="empty">Pick the backup and the gig, then build the queue.</p>
               )}
             </div>
-            {open ? <LevelPatch key={open} id={open} lm={lm} /> : <p className="empty">Pick the backup and the gig, then build the queue.</p>}
           </div>
         </>
       )}
@@ -231,6 +310,13 @@ function doneToast(kind: LmJobKind, result: unknown): { text: string; error: boo
       return c.passed
         ? ok(`Calibrated: playback ${signed(c.playback_gain_db)} dB, delay ${c.delay_ms.toFixed(0)} ms.`)
         : failed("Calibrate", c.checks);
+    }
+    case "record_all": {
+      const r = result as LmRecordAll;
+      return {
+        text: `Record all ${r.stopped ? "stopped" : "done"}: ${r.recorded} recorded, ${r.skipped} skipped, ${r.too_hot} too hot.`,
+        error: r.too_hot > 0,
+      };
     }
   }
 }
