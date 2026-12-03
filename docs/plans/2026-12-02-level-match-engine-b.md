@@ -11,7 +11,7 @@ Gate: `cd app && npm run build`.
 - [x] B2. Waveform and spectrum canvases
 - [x] B3. The rig bar
 - [x] B4. One patch: plan, actions, metrics, versions, notes, decisions
-- [ ] B5. The page: guards, start panel, queue
+- [x] B5. The page: guards, start panel, queue
 - [ ] B6. Styles and the Claude strip
 
 ## Interface checklist (Track B side)
@@ -21,10 +21,10 @@ A block is ticked here when its Track B caller is wired, not only typed in `api.
 - [x] GET /api/levelmatch
 - [x] GET /api/levelmatch/devices
 - [x] PUT /api/levelmatch/rig
-- [ ] POST /api/levelmatch/queue
+- [x] POST /api/levelmatch/queue
 - [x] GET /api/levelmatch/decisions?since=&patch=
 - [x] GET /api/levelmatch/patches/{id}
-- [ ] PUT /api/levelmatch/patches/{id}
+- [x] PUT /api/levelmatch/patches/{id}
 - [x] POST /api/levelmatch/probe
 - [x] POST /api/levelmatch/hiz
 - [x] POST /api/levelmatch/calibrate
@@ -72,6 +72,11 @@ A block is ticked here when its Track B caller is wired, not only typed in `api.
 13. B4: on the split rig, Record DI checks the Hi-Z gain before the probe, because the Hi-Z gain comes first on that rig.
 14. B4: `LevelRig.tsx` now exports `signed`, `clock`, `cableWhy` and `clipLabel`, and `LevelPatch` reuses them. So the B4 commit also stages `LevelRig.tsx`.
 15. B4: the clip, start, length, stomp effects and target slot fields are disabled while a job runs on this patch. The daemon refuses `PUT /patches/{id}` then.
+16. B5: once a queue exists, the start panel opens with "Build the queue again" and closes with "Keep this queue". The plan's Start again path needs the panel while a queue exists, because only then can the session hold work.
+17. B5: a queue click opens the patch at once. It then sends `current: true` with no toast on failure. The daemon refuses that request while a job works on the patch, and the screen still opens the patch.
+18. B5: a probe, Hi-Z gain or calibrate whose checks did not all pass gives an error toast with the first failed check's text. A listen with problems gives its first problem as an error toast. A measure toast signs its number ("+0.4 LU from the reference."), and with no reference it reads "v3 measured.".
+19. B5: the guard for no connected pedal uses the Tone screen's words. `ToneView.tsx` is not Track B's file, so `NoTone` stays where it is. The guard reads "Plug the G3Xn in over USB. It connects by itself." with no semicolon.
+20. B5: a built queue gives the toast "The queue holds N patches."
 
 ## Notes for the next agent
 
@@ -85,5 +90,6 @@ A block is ticked here when its Track B caller is wired, not only typed in `api.
 8. B6: the class check counts a class in `styles.css` only at a line start or after a space or a comma. So `.led.lm-pass` and `.seg.lm-peak` do not count. Write a selector that puts the `lm-` class after a space, for example `.lm-checks .lm-pass`, or at a line start.
 9. B5: the load effect in `views/LevelMatch.tsx` drops a reply that comes back after a newer read started. `changed` and `done` arrive together, and an older reply still shows the finished job in `lm.job`. Keep that guard when the stub's body is replaced.
 10. The merged sim run: check that the rig bar leaves its busy state after each job. The rig bar reads `levelmatch.job ?? lm.job`, so a session read that still holds the job after `done` keeps it busy.
-11. The `lm-` classes `LevelPatch` adds in B4: `lm-patch`, `lm-head`, `lm-name`, `lm-steps`, `lm-actions`, `lm-marks`, `lm-metrics` (on the table inside `.plan`), `lm-other-rig` (on `th` and `td`), `lm-versions`, `lm-listens`, `lm-notes`, `lm-decide`. It also reuses `lm-row` and `lm-hint`. Each step `li` in `.lm-steps` holds `data-status` (todo, doing, done or skipped), and so does no class.
+11. The `lm-` classes `LevelPatch` adds in B4: `lm-patch`, `lm-head`, `lm-name`, `lm-steps`, `lm-actions`, `lm-marks`, `lm-metrics` (on the table inside `.plan`), `lm-other-rig` (on `th` and `td`), `lm-versions`, `lm-listens`, `lm-notes`, `lm-decide`. It also reuses `lm-row` and `lm-hint`. A step's state is in `data-status` on its `li` (todo, doing, done or skipped), not in a class.
 12. B6: `.lm-patch` sits on the aluminium. `.detail-note.error` there needs a dark red. The light red of `.detail-note.error` is for dark panels. Numbers on the aluminium sit in `span.vfd` or `li.vfd`, so they are on glass.
+13. The `lm-` classes the view adds in B5: `lm-queue` (the `ol`), `lm-item` (each button, with `.is-open`, `.is-removed` and `data-status`), `lm-start` (the start panel). `.lm-item` holds `span.led`, a `span` with `b` (the song) and `small` (the patch name), and `span.vfd` (the slot). The view's two `.link-button`s sit on the aluminium.

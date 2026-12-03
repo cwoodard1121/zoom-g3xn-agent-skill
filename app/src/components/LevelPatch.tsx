@@ -13,7 +13,7 @@ import { WaveView } from "./WaveView";
 
 const COLUMNS = 1200; // waveform columns
 const CLIP_NAME = /^[a-z0-9][a-z0-9-]{0,59}$/;
-const STATUS = { todo: "To do", working: "Working", approved: "Approved", saved: "Saved", removed: "Removed" } as const;
+export const STATUS = { todo: "To do", working: "Working", approved: "Approved", saved: "Saved", removed: "Removed" } as const;
 const SAID = {
   proposal: "Proposal", finding: "Finding", question: "Question", note: "Note",
   approve: "Approved", deny: "Denied", remove: "Removed",
