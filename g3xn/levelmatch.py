@@ -14,12 +14,20 @@ The session lives in its folder: session.json, the DI clips in di/, and each ver
 versions/<patch>/v<n>.zptc. docs/specs/2026-12-02-level-match-engine-design.md names every field.
 Plan steps, status and every number against the reference are worked out on each read, never kept.
 
+The jobs (probe, hiz, calibrate, record, measure, listen) run one at a time on the engine's own
+thread. Each job method checks what it can at once and returns an LmJob. The rest arrives as a
+`done` event and in job()["last"].
+
 numpy and sounddevice load only inside functions, so the daemon loads without the levelmatch extra.
 A refusal raises ValueError when the request is wrong (the daemon answers 400), and PedalError when
 it cannot be done now (409).
 """
+import bisect
+import collections
+import contextlib
 import copy
 import json
+import math
 import os
 import re
 import shutil
@@ -27,9 +35,10 @@ import threading
 import time
 
 from . import audio, models, service
+from . import protocol as P
 from .backups import FILE as BACKUP_FILE, STAMP
 from .patch import MAX_VOLUME, Patch
-from .pedal import PedalError
+from .pedal import PedalError, same_sound
 
 SETUPS = ("swap", "split")
 CABLES = ("guitar", "aux")
@@ -49,6 +58,78 @@ WORK_IN_IT = "the walk-through already has work in it: send replace=true to star
 ORDER = "save or remove %s first: slots follow the set order (or send slot)"
 OUT_OF_VOLUME = ("patch volume is at 120 and it is still %.1f LU quiet: lower the set and raise a level effect "
                  "after the amp")
+
+RATE = audio.RATE
+DI_NAME = "LM DI"           # the patch a DI records through, and the Empty patch the split rig plays through
+MARKER = "Gt GEQ 7"         # the dummy stomp at chain position 1: every band at 0 dB, VOL 80, stored off
+LEAD, TAIL = 0.3, 1.0       # seconds of silence before and after a played excerpt
+CHIRP_LEVELS = (-46, -40, -34, -28, -22, -16)   # the probe's chirp peaks, dBFS
+CHIRP_TOP_DB = -12.0        # the probe stops raising the level once a return peaks over this
+CHIRP_SECONDS, CHIRP_TAIL = 0.06, 0.5
+SILENCE_SECONDS = 3.0
+BACK_DB = 20.0              # a chirp came back when its return peaks this far over the noise
+SNR_DB = 30.0               # the Hi-Z gain's snr check
+SAME_DB = 0.5               # the gain, level and dial checks
+SAME_MS = 1.0               # the delay check
+ECHO_DB = -30.0
+MARKER_DB = 0.2
+MUTE_DB = -40.0
+FLAT_DB, FLAT_FROM, FLAT_TO, COHERENT = 1.0, 80, 4000, 0.9
+NULL_DB = -10.0
+MARGIN_SECONDS = 0.25       # calibrate's marker halves leave this much out on each side of the switch
+NOISE_DB = -60.0            # more noise than this under a DI is a problem
+TAKE_BACK_DB = 10.0         # a take came back when it plays this far over the lead's noise
+HEAVY_SQUASH = 2.0
+LATE_SECONDS = 0.15
+EARLY_SECONDS = 0.02        # a stomp job goes out this long before it is due
+POLL_SECONDS = 0.1          # the record watcher reads the edit buffer this often
+CUT_SECONDS = 0.5           # a DI cut short keeps the audio up to this long before the change
+ALIGN_SECONDS = 20.0        # a take lines up on this much of its start
+LEVEL_EVERY, JOB_EVERY = 0.25, 0.5      # at most 4 level events and 2 job events a second
+MAX_LISTEN = 240
+STOP_SECONDS = 5
+COLOURS = ((90, 200, 240), (240, 140, 60), (200, 110, 230), (110, 220, 140), (240, 90, 120))
+DI_COLOUR, REF_COLOUR = (160, 160, 160), (240, 200, 60)
+
+BUSY = "level match is busy (%s): wait, or stop it first"
+NO_QUEUE = "build the queue first: pick the backup and the gig"
+SAY_CABLE = "say which cable is in first: Guitar in or Aux in"
+GUITAR_IS_IN = "the guitar is plugged in: put the aux cable in the pedal input, then press Aux in"
+AUX_IS_IN = "the aux cable is plugged in: plug the guitar into the pedal, then press Guitar in"
+PROBE_FIRST = "probe the loop first: the %s is not checked yet"
+NO_HIZ = "measure the Hi-Z gain first"
+HIZ_SWAP = "the Hi-Z gain is for the split rig: switch the rig to two channels"
+LISTEN_SPLIT = "Listen needs the guitar in the pedal: switch the rig to one cable"
+SPLIT_PATCH = "the split rig records a DI for one patch: send patch"
+SPLIT_SOLVE = "the split rig takes its playback gain from the Hi-Z channel: use solve offset"
+GAIN_FIRST = "calibrate with solve gain first: the playback gain is not solved on this rig"
+NOT_CALIBRATED = "calibrate the loop first (aux in, the DI patch)"
+NO_DI = "%s has no DI yet: record one with the guitar in"
+NO_CLIP_HERE = "record a DI on the %s rig first: calibrate plays one"
+OTHER_RIG = "%s was recorded on the %s rig: record it again, or switch the rig back"
+CLIPPED_DI = "%s clipped while it was recorded: record it again"
+NO_MEASURE = "%s v%d has no measure yet"
+BAD_NAME = "a DI name is lowercase letters, digits and dashes, up to 60"
+NAME_TAKEN = "there's already a DI called %r: pick another name, or send replace=true"
+ONE_SOURCE = "give one of version, from_version or tone"
+NOTHING_BACK = "nothing came back from the pedal: check the aux cable, the pedal's output and the monitor dial"
+NOTHING_HIZ = "nothing came back through the Hi-Z channel: plug the aux into the Hi-Z channel, not the pedal"
+NOTHING_HEARD = "no sound for 900 s: nothing was recorded"
+UNKNOWN_DIAL = "recorded at an unknown monitor dial: record it again"
+DIAL_MOVED = ("the monitor dial moved by %+.1f dB since the Hi-Z gain: put it back, or measure the Hi-Z gain again "
+              "and record the DIs again")
+SPLIT_RESPONSE = "the Hi-Z channel and the pedal channel differ: check both channels' EQ is flat"
+DI_CLIPPED = "the DI clipped %d samples: turn the monitor dial down, calibrate (offset), and record it again"
+DI_NOISE = ("the DI has %.0f dBFS of noise under the playing: check the pedal's mixer channel is silent and no "
+            "Windows sound plays")
+LEFT = "the pedal left the scratch slot at %.1f s"
+CHANGED = "the scratch slot changed at %.1f s"
+TAKE_CLIPPED = ("the recording side clipped %d samples: turn the monitor dial down, then calibrate again "
+                "(recorder offset)")
+HEAVY = "heavy squash: it evens playing out by %.1f to 1"
+NO_BASELINE = "calibrate first: there is no Empty baseline for the squash"
+LATE = "%s %s landed %.2f s late"
+CHANGED_TAKE = "the scratch slot changed during the take: measure again"
 
 
 def fresh_rig():
@@ -75,6 +156,13 @@ class LevelMatch:
         self._lock = threading.RLock()
         self._cable = None              # never kept: the cable can move while the app is closed
         self._job = self._last = None   # the job running now (LmJob), and how the last one ended (LmDone)
+        self._step = None               # the plan step the running job works on
+        self._jobs = 0                  # job ids handed out so far
+        self._thread = None
+        self._halt = threading.Event()  # set by stop(): the running job ends
+        self._keep = True               # a stopped record or listen keeps its take
+        self._told = 0.0                # when the last job event went out
+        self.gate = None                # the TakeGate of the take recording now, or the last one
         self._stamped = 0.0
         self.session = self._load()
 
@@ -115,6 +203,78 @@ class LevelMatch:
                      for p in patches for d in p["decisions"] if d["at"] > since]
             return copy.deepcopy({"now": now, "decisions": sorted(found, key=lambda d: d["at"])})
 
+    def job(self):
+        """{job, last}: the job running now, and how the last one ended."""
+        with self._lock:
+            return copy.deepcopy({"job": self._job, "last": self._last})
+
+    def busy(self):
+        """The kind of the job running now, or None."""
+        with self._lock:
+            return self._job["kind"] if self._job else None
+
+    def wave(self, pid, version=None, listen=None, columns=1000):
+        """LmWave: with version, the DI excerpt that version's measure played and its take, lined up. With
+        listen, that listen's take only. With neither, the patch's DI excerpt only. Raw samples, no offset;
+        marks and stomps are made relative to start_s."""
+        from . import sound
+        if not 100 <= columns <= 4000:
+            raise ValueError("columns is 100 to 4000")
+        with self._lock:
+            p = self._find(pid)
+            if listen is not None:
+                heard = next((x for x in p["listens"] if x["n"] == listen), None)
+                if heard is None:
+                    raise ValueError("%s has no listen %d" % (pid, listen))
+                clip, start_s, seconds, take, stomps = None, 0.0, heard["seconds"], heard["take"], []
+            elif version is not None:
+                m = self._version(p, version)["measure"]
+                if m is None:
+                    raise ValueError(NO_MEASURE % (pid, version))
+                clip, start_s, seconds, take, stomps = m["clip"], m["start_s"], m["seconds"], m["take"], m["stomps"]
+            else:
+                if p["clip"] is None:
+                    raise PedalError(NO_DI % pid)
+                clip, start_s, seconds, take, stomps = p["clip"], p["start_s"], p["seconds"], None, p["stomps"]
+            if take is None:
+                info = self._existing_clip(clip)            # the DI excerpt is all there is to show
+            else:
+                info = self._clip(clip) if clip else None   # a deleted DI still leaves the take
+        di = self._excerpt(info, start_s, seconds) if info else None
+        back = audio.read_wav(take) if take else None
+        if back is not None and di is not None:
+            back = back[:len(di)]
+        seconds = len(di if di is not None else back) / RATE
+        inside = [s for s in stomps if start_s <= s["at_s"] <= start_s + seconds]
+        return {"start_s": start_s, "seconds": _r2(seconds), "columns": columns,
+                "di": sound.envelope(di, columns) if di is not None else None,
+                "take": sound.envelope(back, columns) if back is not None else None,
+                "marks": [dict(m, at_s=_r2(m["at_s"] - start_s)) for m in (info["marks"] if info else [])
+                          if start_s <= m["at_s"] <= start_s + seconds],
+                "stomps": [dict(s, **{k: _r2(s[k] - start_s) for k in ("at_s", "landed_s") if s.get(k) is not None})
+                           for s in inside]}
+
+    def spectrum(self, pid, versions=None):
+        """LmSpectrum: the DI, each version named (default: every measured one) and the reference, each shifted
+        so its total power equals the DI's. The DI is the excerpt of the newest version named, else the
+        patch's own."""
+        from . import sound
+        with self._lock:
+            p = self._find(pid)
+            ns = [v["n"] for v in p["versions"] if v["measure"]] if versions is None else list(versions)
+            measures = [self._version(p, n)["measure"] for n in ns]
+            for n, m in zip(ns, measures):
+                if m is None:
+                    raise ValueError(NO_MEASURE % (pid, n))
+            source = measures[-1] if measures else p
+            if source["clip"] is None:
+                raise PedalError(NO_DI % pid)
+            info = self._existing_clip(source["clip"])
+        base = sound.spectrum(self._excerpt(info, source["start_s"], source["seconds"]))
+        with self._lock:
+            curves = self._curves([(n, m["spectrum"]) for n, m in zip(ns, measures)], base)
+        return {"hz": list(sound.SPECTRUM_HZ), "curves": curves}
+
     # --- the queue ---
 
     def build_queue(self, folder, gig=None, reference_from=94, first_own_slot=76, replace=False):
@@ -125,6 +285,7 @@ class LevelMatch:
         backup = _read_backup(folder)
         ref = self._pedal("reading slot 1 for the reference", lambda pedal: pedal.read_raw(1))
         with self._lock:
+            self._not_busy()
             if not replace and any(_has_work(p) for p in self.session["queue"]):
                 raise PedalError(WORK_IN_IT)
             queue, skipped, firsts = self._queue(backup, ref, gig, reference_from, first_own_slot)
@@ -195,8 +356,9 @@ class LevelMatch:
         """Change the rig: setup, output, input, playback_gain_db and the cable. setup applies first, and
         the rest is checked against the rig as it is after that. The whole body is checked before
         anything changes, so a refused body changes nothing. Only Cameron (source "app") sets the setup
-        and the cable."""
+        and the cable. Refused while a job runs."""
         with self._lock:
+            self._not_busy()
             rig = self.session["rig"]
             setup, gain, cable = fields.get("setup"), fields.get("playback_gain_db"), fields.get("cable")
             if setup is not None:
@@ -242,9 +404,11 @@ class LevelMatch:
     def set_patch(self, pid, **fields):
         """Change a patch's settings: song, clip, start_s, seconds, stomp_effects, stomps, target_slot and
         current (true: the patch the screen shows). They apply in that order, and a refused body
-        changes nothing. Every effect named must be in v1's chain."""
+        changes nothing. Every effect named must be in v1's chain. Refused while a job runs on this patch."""
         with self._lock:
             p = self._find(pid)
+            if self._job and self._job["patch"] == pid:
+                raise PedalError(BUSY % self._job["kind"])
             new = copy.deepcopy(p)
             if "song" in fields:
                 new["song"] = str(fields["song"] or "")
@@ -278,9 +442,7 @@ class LevelMatch:
         become one stomp per stomp effect, when the patch has stomp effects."""
         clip = None
         if name is not None:
-            clip = self._clip(name)
-            if clip is None:
-                raise ValueError("there's no DI called %r" % name)
+            clip = self._existing_clip(name)
         p.update(clip=name, start_s=0.0, seconds=0.0)
         if clip and clip["setup"] == "split":
             chain = self._version_patch(p["id"], self._split_version(p)).chain
@@ -376,8 +538,10 @@ class LevelMatch:
     def save(self, pid, slot=None, replace=False):
         """Write pid's approved version into its slot (slot_for) and switch the pedal to it. The version's
         own bytes go in, never the edit buffer, so a replayed stomp is never kept. A slot that holds a
-        patch needs replace=True and the slot named; the old patch is kept in <backups>/replaced/."""
+        patch needs replace=True and the slot named; the old patch is kept in <backups>/replaced/. Refused
+        while a job runs."""
         with self._lock:
+            self._not_busy()
             p = self._find(pid)
             n = p["approved"]
             if n is None:
@@ -413,6 +577,767 @@ class LevelMatch:
             if other["id"] != pid and slot in (other["target_slot"], other["saved_slot"]):
                 raise ValueError("slot %d is already %s's" % (slot, other["id"]))
 
+    # --- jobs ---
+
+    def probe(self):
+        """Check the loop with test chirps (an LmJob; result LmProbe). Swap: through the DI patch, then the
+        marker off and on. Split: through the Empty patch, then once more at patch volume 0. A probe whose
+        checks all pass lets Record run."""
+        with self._lock:
+            self._ready()
+            self._cable_is("aux")
+        return self._start("probe", None, "calibrate", self._loop(), self._probe)
+
+    def hiz(self):
+        """Measure the Hi-Z channel's gain on the split rig (an LmJob; result LmHiz), with the aux in the
+        Hi-Z channel and the pedal muted. A pass sets the split rig's playback gain to minus that gain."""
+        with self._lock:
+            self._ready()
+            if self.session["rig"]["setup"] != "split":
+                raise PedalError(HIZ_SWAP)
+        return self._start("hiz", None, "calibrate", self._loop(), self._hiz)
+
+    def calibrate(self, clip=None, start_s=5.0, seconds=15.0, solve=None):
+        """Play a DI excerpt through the loop and solve the playback gain or the recorder offset (an LmJob;
+        result LmCalibration). clip defaults to the newest clip of the rig's setup; seconds 0 plays to its
+        end. solve: on the swap rig "gain" until a calibrate ran, then "offset"; on the split rig "offset"."""
+        with self._lock:
+            rig = self.session["rig"]
+            split = rig["setup"] == "split"
+            self._ready()
+            self._cable_is("aux")
+            if split and solve == "gain":
+                raise ValueError(SPLIT_SOLVE)
+            solve = solve or ("gain" if not split and rig["calibrated_at"] is None else "offset")
+            if solve not in ("gain", "offset"):
+                raise ValueError("solve is gain or offset")
+            if solve == "offset" and not split and rig["calibrated_at"] is None:
+                raise ValueError(GAIN_FIRST)
+            if split and rig["hiz_at"] is None:
+                raise PedalError(NO_HIZ)
+            if clip is None:
+                mine = [c["name"] for c in self._clips() if c["setup"] == rig["setup"]]
+                if not mine:
+                    raise PedalError(NO_CLIP_HERE % rig["setup"])
+                clip = mine[-1]
+            info = self._playable(clip)
+            gain = rig["playback_gain_db"] + info["offset_db"]
+        di = self._excerpt(info, _seconds(start_s), _seconds(seconds))
+        sent = _gained(di, gain)
+        return self._start("calibrate", None, "calibrate", self._loop(),
+                           lambda job, loop: self._calibrate(job, loop, info, di, sent, solve))
+
+    def record(self, clip, song="", pid=None, replace=False, min_seconds=20, quiet_seconds=10, max_seconds=240):
+        """Record a DI clip (an LmJob; result LmClip). Swap: the guitar in the pedal, through the DI patch,
+        with the marker's footswitch logged as marks. Split: the Hi-Z channel, with pid's newest version (for
+        ref its approved one) on the scratch slot at patch volume 0, and every footswitch logged with its
+        effect. With pid, the clip becomes that patch's DI."""
+        with self._lock:
+            rig = self.session["rig"]
+            split = rig["setup"] == "split"
+            self._ready(queue=split)
+            if not isinstance(clip, str) or not CLIP_NAME.match(clip):
+                raise ValueError(BAD_NAME)
+            if not replace and os.path.isfile(self._path("di", clip + ".wav")):
+                raise ValueError(NAME_TAKEN % clip)
+            if split and pid is None:
+                raise ValueError(SPLIT_PATCH)
+            self._cable_is("guitar")
+            if rig["probed_at"] is None:
+                raise PedalError(PROBE_FIRST % ("mute" if split else "marker"))
+            if split and rig["hiz_at"] is None:
+                raise PedalError(NO_HIZ)
+            p = self._find(pid) if pid else None
+            if split:
+                patch = self._version_patch(pid, self._split_version(p))
+                patch.volume = 0
+            else:
+                patch = self._di_patch()
+            song = song or (p["song"] if p else "")
+            setup, offset_db = rig["setup"], 0.0 if split else rig["offset_db"]
+        gate = audio.TakeGate(min_seconds=min_seconds, quiet_seconds=quiet_seconds, max_seconds=max_seconds)
+        return self._start("record", pid, "di", self._loop(),
+                           lambda job, loop: self._record(job, loop, gate, clip, pid, patch,
+                                                          dict(song=song, setup=setup, offset_db=offset_db)))
+
+    def measure(self, pid, version=None, from_version=None, changes=None, volume=None, tone=None, why="",
+                start_s=None, seconds=None, source="app"):
+        """Play the patch's DI excerpt through a version and measure the take (an LmJob; result LmVersion).
+        version: measure that version again. from_version with changes and volume, or tone: a new version,
+        kept once its measure is done. With none of them, the newest version, or a new one made from it when
+        changes or volume come. start_s and seconds default to the patch's."""
+        with self._lock:
+            self._ready(queue=True)
+            p = self._find(pid)
+            if sum(x is not None for x in (version, from_version, tone)) > 1:
+                raise ValueError(ONE_SOURCE)
+            if version is not None and (changes or volume is not None):
+                raise ValueError("changes and volume make a new version: send from_version, not version")
+            self._cable_is("aux")
+            if not self._is_calibrated():
+                raise PedalError(NOT_CALIBRATED)
+            if p["clip"] is None:
+                raise PedalError(NO_DI % pid)
+            clip = self._playable(p["clip"])
+            n, patch, changed = self._next_version(p, version, from_version, changes, volume, tone)
+            stomps = [dict(s, effect=service.effect_in(patch.chain, s["effect"]).name) for s in p["stomps"]]
+            start_s = p["start_s"] if start_s is None else _seconds(start_s)
+            seconds = p["seconds"] if seconds is None else _seconds(seconds)
+            gain = self.session["rig"]["playback_gain_db"] + clip["offset_db"]
+        di = self._excerpt(clip, start_s, seconds)
+        sent = _gained(di, gain)
+        playing = dict(pid=pid, n=n, patch=patch, changed=changed, why=why, source=source)
+        return self._start("measure", pid, "baseline" if n == 1 else "versions", self._loop(),
+                           lambda job, loop: self._measure(job, loop, playing, clip, start_s, di, sent, stomps))
+
+    def listen(self, pid, version=None, seconds=60, quiet_seconds=5):
+        """Record Cameron playing live through a version (an LmJob; result LmListen): its levels and
+        spectrum, and on read its gap to the reference. version defaults to the newest. Swap rig only,
+        with the guitar in."""
+        with self._lock:
+            self._ready(queue=True)
+            p = self._find(pid)
+            if seconds > MAX_LISTEN:
+                raise ValueError("listen is at most %d s" % MAX_LISTEN)
+            if self.session["rig"]["setup"] == "split":
+                raise PedalError(LISTEN_SPLIT)
+            self._cable_is("guitar")
+            n = p["versions"][-1]["n"] if version is None else self._version(p, version)["n"]
+            patch = self._version_patch(pid, n)
+        gate = audio.TakeGate(min_seconds=0, quiet_seconds=quiet_seconds, max_seconds=seconds)
+        return self._start("listen", pid, None, self._loop(),
+                           lambda job, loop: self._listen(job, loop, pid, n, patch, gate))
+
+    def stop(self, keep=True):
+        """End the running job, and wait up to 5 s for it. A record or listen keeps its take so far when
+        keep is true. Every other job, and any job with keep false, ends with the error "stopped" and keeps
+        nothing. {job}: the job still running, else None."""
+        with self._lock:
+            thread = self._thread if self._job else None
+            if thread:
+                self._keep = keep
+                self._halt.set()
+        if thread:
+            thread.join(STOP_SECONDS)
+        with self._lock:
+            return {"job": copy.deepcopy(self._job)}
+
+    def close(self):
+        """Stop any job without keeping it, as the daemon shuts down."""
+        self.stop(keep=False)
+
+    # --- the jobs' work, on the engine's thread ---
+
+    def _probe(self, job, loop):
+        from . import sound
+        with self._lock:
+            split, loop_db = self.session["rig"]["setup"] == "split", self.session["rig"]["loop_db"]
+        self._progress(job, "putting the %s on the scratch slot" % ("Empty patch" if split else "DI patch"))
+        self._push(self._empty(100) if split else self._di_patch(), "the patch the probe plays through")
+        marker_db = mute_db = None
+        try:
+            silence = self._silence(job, loop)
+            noise_db = _r2(sound.rms_db(silence))
+            played = self._chirps(job, loop, noise_db, "through the pedal")
+            checks, gain_db, delay_ms = _loop_checks(played)
+            clean = [level for level, _ in played if level["snr_db"] >= BACK_DB and not level["clipped"]]
+            if clean and split:
+                self._progress(job, "playing a chirp at patch volume 0")
+                self._push(self._empty(0), "the Empty patch at patch volume 0")
+                mute_db = _r2(self._ping(loop, clean[-1]["sent_db"])[0]["gain_db"] - clean[-1]["gain_db"])
+            elif clean:
+                self._progress(job, "playing a chirp with the marker off, then on")
+                gains = []
+                for on in (False, True):
+                    self._marker(on)
+                    gains.append(self._ping(loop, clean[-1]["sent_db"])[0]["gain_db"])
+                marker_db = _r2(gains[1] - gains[0])
+        finally:
+            if split:
+                self._push(self._empty(100), "the Empty patch back at patch volume 100", only_on_scratch=True)
+            else:
+                self._marker(False)
+        checks.append(_mute_check(mute_db) if split else _marker_check("probe", marker_db))
+        if split and loop_db is not None:
+            checks.append(_dial_check("probe", gain_db, loop_db))
+        passed = all(c["passed"] for c in checks)
+        now = time.time()
+        with self._lock:
+            if passed:
+                self.session["rig"]["probed_at"] = now
+            self._checked("probe", checks, now)
+            self._changed(None)
+        return {"delay_ms": delay_ms, "noise_db": noise_db, "hum": sound.tones(silence),
+                "levels": [level for level, _ in played], "marker_db": marker_db, "mute_db": mute_db,
+                "checks": checks, "passed": passed}
+
+    def _hiz(self, job, loop):
+        import numpy as np
+
+        from . import sound
+        self._progress(job, "muting the pedal")
+        self._push(self._empty(0), "the Empty patch at patch volume 0 for the Hi-Z gain")
+        noise_db = sound.rms_db(self._silence(job, loop))
+        played = self._chirps(job, loop, noise_db, "through the Hi-Z channel")
+        back = [(level, lag) for level, lag in played if level["snr_db"] >= BACK_DB]
+        if not back:
+            raise ValueError(NOTHING_HIZ)
+        gain_db = _r2(np.median([level["gain_db"] for level, _ in back]))
+        top = played[-1][0]["snr_db"]
+        checks = [_gain_check("hiz", [level["gain_db"] for level, _ in back]),
+                  _clip_check("hiz", sum(level["clipped"] for level, _ in played)),
+                  _check("hiz", "snr", top > SNR_DB, "the top level plays %.0f dB over the noise" % top,
+                         "the top level plays only %.0f dB over the noise: turn the Hi-Z channel up, or find the "
+                         "noise" % top)]
+        passed = all(c["passed"] for c in checks)
+        now = time.time()
+        with self._lock:
+            rig = self.session["rig"]
+            if passed:
+                moved = rig["hiz_gain_db"] is not None and abs(gain_db - rig["hiz_gain_db"]) > SAME_DB
+                rig.update(hiz_gain_db=gain_db, playback_gain_db=-gain_db, hiz_at=now, calibrated_at=None,
+                           loop_db=None, dial_at=None)
+                if moved:
+                    self._flag("split", lambda at: at < now)
+            self._checked("hiz", checks, now)
+            self._changed(None)
+        return {"delay_ms": _r2(np.median([lag for _, lag in back]) / RATE * 1000), "gain_db": gain_db,
+                "levels": [level for level, _ in played], "checks": checks, "passed": passed}
+
+    def _calibrate(self, job, loop, clip, di, sent, solve):
+        import numpy as np
+
+        from . import sound
+        with self._lock:
+            rig = copy.deepcopy(self.session["rig"])
+        split, name = rig["setup"] == "split", clip["name"]
+        gain, c = rig["playback_gain_db"], clip["offset_db"]
+        self._progress(job, "putting the %s on the scratch slot" % ("Empty patch" if split else "DI patch"))
+        self._push(self._empty(100) if split else self._di_patch(), "the patch calibrate plays through")
+        clipped = 0
+        try:
+            if solve == "gain":
+                rec = self._play(job, loop, sent, "playing %s to solve the gain" % name)[0]
+                clipped += sound.clipped(rec)
+                gain = _r2(gain + c - (sound.rms_db(_line_up(sent, rec)[0]) - sound.rms_db(di)))
+                c, sent = 0.0, _gained(di, gain)
+            half = len(di) / RATE / 2
+            rec, landed, _ = self._play(job, loop, sent, "playing %s through the %s" % (
+                name, "pedal channel" if split else "DI patch"), [] if split else [(half, 0, True)])
+        finally:
+            if not split:
+                self._marker(False)
+        take, lag, _ = _line_up(sent, rec)
+        clipped += sound.clipped(rec)
+        rel = sound.rms_db(take) - sound.rms_db(di)     # the return against the bare DI
+        offset = 0.0 if solve == "gain" else _r2(c - rel)
+        after = rel + offset - c                         # the return against the DI on its scale, after the solve
+        marker_db = None
+        if not split and landed[0] is not None:
+            switch, margin = int(landed[0] * RATE), int(MARGIN_SECONDS * RATE)
+            halves = [(0, switch - margin), (switch + margin, len(di))]
+            first, second = (sound.rms_db(take[a:b]) - sound.rms_db(di[a:b]) for a, b in halves)
+            marker_db = _r2(second - first)
+        response = sound.response(di, take)
+        band = [r for r in response if FLAT_FROM <= r["hz"] <= FLAT_TO]
+        middle = float(np.median([r["db"] for r in band])) if band else 0.0
+        flat = bool(band) and all(abs(r["db"] - middle) <= FLAT_DB and r["coherence"] > COHERENT for r in band)
+        null = _r2(sound.null_db(di, take))
+        squash = sound.squash(sent, take)
+        checks = [_check("calibrate", "level", abs(after) <= SAME_DB, "the return is %+.2f dB from the DI" % after,
+                         "the return is %+.2f dB from the DI: calibrate again" % after),
+                  _clip_check("calibrate", clipped),
+                  _check("calibrate", "response", flat, "the loop is flat from 80 Hz to 4 kHz",
+                         SPLIT_RESPONSE if split else
+                         "the loop is not flat from 80 Hz to 4 kHz: check the PC output and the mixer EQ are flat"),
+                  _check("calibrate", "null", null < NULL_DB, "the take nulls to %.0f dB against the DI" % null,
+                         "the take nulls only to %.0f dB against the DI: something in the loop changes the sound"
+                         % null)]
+        if not split:
+            checks.append(_marker_check("calibrate", marker_db))
+        loop_gain = rel - gain - c                       # the return against the sent signal
+        if split and rig["loop_db"] is not None:
+            checks.append(_dial_check("calibrate", loop_gain, rig["loop_db"]))
+        passed = all(ch["passed"] for ch in checks)
+        take_path = self._path("takes", "calibrate", time.strftime(STAMP) + ".wav")
+        audio.write_wav(take_path, take)
+        eq_path = self._path("plots", "calibrate-eq.png")
+        base = sound.spectrum(di)
+        sound.eq_picture(eq_path, [(base, DI_COLOUR), (_shift(sound.spectrum(take), _power_db(base)), COLOURS[0])])
+        result = {"clip": name, "solve": solve, "playback_gain_db": gain, "offset_db": offset,
+                  "delay_ms": _r2(lag / RATE * 1000), "baseline_slope": squash["slope"] if squash else None,
+                  "null_db": null, "marker_db": marker_db, "response": response, "checks": checks, "passed": passed,
+                  "take": take_path, "plots": {"eq": eq_path}}
+        now = time.time()
+        with self._lock:
+            live = self.session["rig"]
+            if solve == "gain" and clip["offset_db"]:
+                for other in self._clips():
+                    if other["setup"] == "swap":
+                        self._update_clip(other["name"], offset_db=_r2(other["offset_db"] - clip["offset_db"]))
+            if solve == "offset" and not split and abs(offset - live["offset_db"]) > SAME_DB:
+                previous = live["calibrated_at"]
+                self._flag("swap", lambda at: at > previous)
+            live.update(playback_gain_db=gain, offset_db=offset, delay_ms=result["delay_ms"],
+                        baseline_slope=result["baseline_slope"], calibrated_at=now)
+            if split and live["loop_db"] is None and passed:
+                live.update(loop_db=_r2(loop_gain), dial_at=now)
+            self._checked("calibrate", checks, now)
+            self._changed(None)
+        return result
+
+    def _record(self, job, loop, gate, name, pid, patch, info):
+        self._progress(job, "putting %s on the scratch slot" % patch.name)
+        self._push(patch, "%s, to record the DI %s" % (patch.name, name))
+        self._halted()
+        marks = _Marks(patch, self.model.scratch, info["setup"] == "split")
+        self.gate = gate
+        self._take(job, loop, gate, marks)
+        if self._halt.is_set() and not self._keep:
+            raise _Stopped()
+        take, cut, problems = gate.take(), marks.cut, []
+        if cut:
+            at = max(0.0, (cut[0] - gate.started) / RATE) if gate.started is not None else 0.0
+            take = take[:max(0, int(round((at - CUT_SECONDS) * RATE)))]
+            said = (LEFT if cut[1] == "left" else CHANGED) % at
+        if not len(take):
+            if cut:
+                raise ValueError(said + ": nothing was recorded")
+            if self._halt.is_set():
+                raise _Stopped()
+            raise ValueError(NOTHING_HEARD)
+        numbers = clip_numbers(take)
+        if numbers["clipped"]:
+            problems.append(DI_CLIPPED % numbers["clipped"])
+        if cut:
+            problems.append(said + ": the clip ends there")
+        if numbers["noise_db"] > NOISE_DB:
+            problems.append(DI_NOISE % numbers["noise_db"])
+        audio.write_wav(self._path("di", name + ".wav"), take)
+        with self._lock:
+            self._write_clip(name, dict(numbers, marks=marks.found(gate.started, len(take)), recorded_at=time.time(),
+                                        problems=problems, **info))
+            if pid:
+                self._use_clip(self._find(pid), name)
+            self._changed(None, *([pid] if pid else []))
+            return self._clip(name)
+
+    def _measure(self, job, loop, playing, clip, start_s, di, sent, stomps):
+        from . import sound
+        pid, n, patch = playing["pid"], playing["n"], playing["patch"]
+        length = len(di) / RATE
+        played = [s for s in stomps if start_s < s["at_s"] <= start_s + length]
+        label = "v%d" % n
+        self._progress(job, "putting %s on the scratch slot" % label)
+        self._push(_stomped(patch, stomps, start_s), "%s %s" % (pid, label))
+        left = _Left(self.model.scratch, loop)
+        try:
+            with self._watching(left):
+                rec, landed, refused = self._play(
+                    job, loop, sent, "playing %s through the pedal" % label,
+                    [(s["at_s"] - start_s, service.effect_in(patch.chain, s["effect"]).position, s["on"])
+                     for s in played])
+            slot, buffer = self._pedal("level match: reading the scratch slot",
+                                       lambda pedal: (pedal.current(), pedal.edit_buffer()))
+        finally:
+            self._push(patch, "%s %s as stored" % (pid, label), only_on_scratch=True)
+        take, lag, drift = _line_up(sent, rec)
+        with self._lock:
+            rig = copy.deepcopy(self.session["rig"])
+        offset, c = rig["offset_db"], clip["offset_db"]
+        levels = sound.levels(take, offset)
+        squash = (None if levels["clipped"] else
+                  sound.squash(di * 10 ** (c / 20), take * 10 ** (offset / 20), rig["baseline_slope"]))
+        metrics = dict(levels, vs_di={"level_db": _r2(sound.rms_db(take) + offset - sound.rms_db(di) - c),
+                                      "loudness_lu": _r2(levels["loudness_lufs"] - sound.loudness(di) - c)},
+                       squash=squash, delay_ms=_r2(lag / RATE * 1000), drift_ms=_r2(drift / RATE * 1000),
+                       null_db=_r2(sound.null_db(di, take)), eq_vs_di=sound.eq_bands(di, take))
+        replayed = [dict(s, landed_s=None if at is None else _r2(start_s + at)) for s, at in zip(played, landed)]
+        problems = []
+        if levels["clipped"]:
+            problems.append(TAKE_CLIPPED % levels["clipped"])
+        if squash and squash["vs_empty"] > HEAVY_SQUASH:
+            problems.append(HEAVY % squash["vs_empty"])
+        if rig["baseline_slope"] is None:
+            problems.append(NO_BASELINE)
+        for s in replayed:
+            if s["landed_s"] is not None and s["landed_s"] - s["at_s"] > LATE_SECONDS:
+                problems.append(LATE % (s["effect"], "on" if s["on"] else "off", s["landed_s"] - s["at_s"]))
+        if slot != self.model.scratch:
+            when = left.at if left.at is not None else refused if refused is not None else length
+            problems.append(LEFT % (start_s + when))
+        elif not same_sound(buffer, _stomped(patch, stomps, start_s + length)):
+            problems.append(CHANGED_TAKE)
+        spectrum = sound.spectrum(take)
+        take_path = self._path("takes", pid, "v%d.wav" % n)
+        audio.write_wav(take_path, take)
+        wave_path = self._path("plots", "%s-v%d-wave.png" % (pid, n))
+        sound.wave_picture(wave_path, [(di, DI_COLOUR), (take, COLOURS[0])],
+                           [((s["at_s"] if s["landed_s"] is None else s["landed_s"]) - start_s, s["on"])
+                            for s in replayed])
+        eq_path = self._path("plots", "%s-eq.png" % pid)
+        base = sound.spectrum(di)
+        with self._lock:
+            earlier = [(v["n"], v["measure"]["spectrum"]) for v in self._find(pid)["versions"]
+                       if v["measure"] and v["n"] != n]
+            curves = self._curves(sorted(earlier + [(n, spectrum)]), base)
+        sound.eq_picture(eq_path, [(curve["db"], _colour(curve)) for curve in curves])
+        with self._lock:
+            p = self._find(pid)
+            if playing["changed"] is not None:
+                self._write_version(pid, n, patch.encode())
+                p["versions"].append(_new_version(n, label, patch, playing["changed"], playing["why"],
+                                                  playing["source"]))
+            before = [v["measure"] for v in p["versions"] if v["measure"] and v["n"] < n]
+            previous = before[-1] if before and self._clip_setup(before[-1]["clip"]) == clip["setup"] else None
+            self._version(p, n)["measure"] = {
+                "clip": clip["name"], "start_s": start_s, "seconds": _r2(length), "measured_at": time.time(),
+                "take": take_path, "metrics": metrics,
+                "deltas": {"vs_previous": delta(metrics, previous["metrics"]) if previous else None},
+                "stomps": replayed, "spectrum": spectrum, "plots": {"wave": wave_path, "eq": eq_path},
+                "problems": problems}
+            self._changed(pid)
+            return next(v for v in self.patch(pid)["versions"] if v["n"] == n)
+
+    def _listen(self, job, loop, pid, n, patch, gate):
+        from . import sound
+        self._progress(job, "putting v%d on the scratch slot" % n)
+        self._push(patch, "%s v%d, to listen" % (pid, n))
+        self._halted()
+        self.gate = gate
+        self._take(job, loop, gate)
+        if self._halt.is_set() and not self._keep:
+            raise _Stopped()
+        take = gate.take()
+        if not len(take):
+            if self._halt.is_set():
+                raise _Stopped()
+            raise ValueError(NOTHING_HEARD)
+        with self._lock:
+            offset, k = self.session["rig"]["offset_db"], len(self._find(pid)["listens"]) + 1
+        levels = sound.levels(take, offset)
+        path = self._path("takes", pid, "listen-%d.wav" % k)
+        audio.write_wav(path, take)
+        listen = {"n": k, "version": n, "seconds": _r2(len(take) / RATE), "measured_at": time.time(), "take": path,
+                  "levels": levels, "spectrum": sound.spectrum(take),
+                  "problems": [TAKE_CLIPPED % levels["clipped"]] if levels["clipped"] else []}
+        with self._lock:
+            self._find(pid)["listens"].append(listen)
+            self._changed(pid)
+            return self.patch(pid)["listens"][-1]
+
+    # --- job plumbing ---
+
+    def _start(self, kind, pid, step, loop, work):
+        """Run work(job, loop) as job `kind` on the engine's own thread, and return the LmJob. step: the plan
+        step it works on. A second job is refused, and its loop closed."""
+        with self._lock:
+            if self._job:
+                loop.close()
+                raise PedalError(BUSY % self._job["kind"])
+            self._jobs += 1
+            job = {"id": self._jobs, "kind": kind, "patch": pid, "doing": "starting", "progress": None,
+                   "started_at": time.time()}
+            self._job, self._step, self._keep, self._halt = job, step, True, threading.Event()
+            self._thread = threading.Thread(target=self._run, args=(job, loop, work), name="level match " + kind,
+                                            daemon=True)
+            self._told = time.time()
+            self._emit("job", job=dict(job))
+            self._thread.start()
+            return dict(job)
+
+    def _run(self, job, loop, work):
+        """The job thread: run the work, then always end with job null and done."""
+        result = error = None
+        try:
+            result = work(job, loop)
+        except _Stopped:
+            error = "stopped"
+        except Exception as err:            # every failure ends the job, in plain words
+            error = str(err) or type(err).__name__
+        finally:
+            loop.close()
+        with self._lock:
+            self._job = self._step = None
+            self._last = {"job": dict(job, doing="", progress=1), "result": result, "error": error}
+            self._emit("job", job=None)
+            self._emit("done", **copy.deepcopy(self._last))
+
+    def _progress(self, job, doing, progress=None):
+        """Say what the job does now. job() always reads the latest; the event goes out at most twice a second."""
+        with self._lock:
+            job.update(doing=doing, progress=None if progress is None else round(min(max(progress, 0.0), 1.0), 2))
+            if self._job is job and time.time() - self._told >= JOB_EVERY:
+                self._told = time.time()
+                self._emit("job", job=dict(job))
+
+    def _halted(self):
+        """End the job here once stop() asked for it."""
+        if self._halt.is_set():
+            raise _Stopped()
+
+    def _ready(self, queue=False):
+        """The first checks of every job, holding the lock: level match can run here, the queue exists when
+        the job needs it, and no job runs."""
+        problem = self._problem()
+        if problem:
+            raise ValueError(problem)
+        if queue and not self.session["queue"]:
+            raise PedalError(NO_QUEUE)
+        self._not_busy()
+
+    def _not_busy(self):
+        if self._job:
+            raise PedalError(BUSY % self._job["kind"])
+
+    def _cable_is(self, want):
+        """The swap rig's cable is `want`. The split rig has no cable to move."""
+        if self.session["rig"]["setup"] == "split" or self._cable == want:
+            return
+        if self._cable is None:
+            raise PedalError(SAY_CABLE)
+        raise PedalError(GUITAR_IS_IN if self._cable == "guitar" else AUX_IS_IN)
+
+    def _loop(self):
+        """A new loop on the rig's devices: ValueError when one is missing. Call it without the lock."""
+        with self._lock:
+            output, input = self.session["rig"]["output"], self.session["rig"]["input"]
+        return self.sound(output, input)
+
+    def _playable(self, name):
+        """The LmClip `name`, fit to play: it exists, comes from the rig's setup and did not clip."""
+        clip = self._existing_clip(name)
+        if clip["setup"] != self.session["rig"]["setup"]:
+            raise PedalError(OTHER_RIG % (name, clip["setup"]))
+        if clip["clipped"]:
+            raise PedalError(CLIPPED_DI % name)
+        return clip
+
+    def _excerpt(self, clip, start_s, seconds):
+        """The clip's samples from start_s for `seconds` (0: to the end), as float64."""
+        x = audio.read_wav(self._path("di", clip["name"] + ".wav")).astype("float64")
+        start = int(round(start_s * RATE))
+        if start >= len(x):
+            raise ValueError("start_s is past the end of %s (%.1f s)" % (clip["name"], len(x) / RATE))
+        return x[start:start + int(round(seconds * RATE))] if seconds else x[start:]
+
+    def _next_version(self, p, version, from_version, changes, volume, tone):
+        """What a measure plays: (n, patch, changed). An existing version has changed None. A new one is made
+        from tone, or from from_version's bytes (default: the newest), then changes and volume apply.
+        changed then lists what differs from the version it came from."""
+        newest = p["versions"][-1]["n"]
+        if version is not None or (from_version is None and tone is None and not changes and volume is None):
+            n = newest if version is None else self._version(p, version)["n"]
+            return n, self._version_patch(p["id"], n), None
+        old = self._version_patch(p["id"], newest if from_version is None else self._version(p, from_version)["n"])
+        try:
+            patch = old.copy() if tone is None else Patch.from_dict(tone, self.model)
+        except KeyError as err:             # an effect the catalog does not have
+            raise ValueError(str(err.args[0])) from None
+        for change in changes or []:
+            _apply(patch, change)
+        if volume is not None:
+            patch.volume = volume
+        problems = patch.problems()
+        if problems:
+            raise ValueError("; ".join(problems))
+        return newest + 1, patch, _changes(old, patch)
+
+    def _push(self, patch, reason, only_on_scratch=False):
+        """Put patch on the scratch slot in one pedal job: pedal.push, then a read-back of the edit buffer,
+        and the whole patch written when a live edit did not land. only_on_scratch: a reset in finally,
+        skipped when the pedal left the scratch slot, because a push there switches slots. heard() then
+        learns what plays."""
+        def push(pedal):
+            if only_on_scratch and pedal.current() != pedal.scratch:
+                return False, None
+            pedal.push(patch)
+            if not same_sound(pedal.edit_buffer(), patch):
+                pedal.audition(patch)
+            return True, service.live_view(pedal) if self.heard else None
+        pushed, view = self._pedal("level match: " + reason, push)
+        if pushed and self.heard:
+            self.heard(view, "level match: " + reason)
+
+    def _marker(self, on):
+        """Switch the swap rig's marker. Off is a reset, skipped when the pedal left the scratch slot."""
+        def switch(pedal):
+            if on or pedal.current() == pedal.scratch:
+                pedal.set_enabled(0, on)
+        self._pedal("level match: the marker %s" % ("on" if on else "off"), switch)
+
+    def _di_patch(self):
+        """The swap rig's DI patch: an Empty patch named LM DI with the marker at chain position 1, off."""
+        patch = Patch.blank(DI_NAME, self.model)
+        patch.add(MARKER, enabled=False)
+        return patch
+
+    def _empty(self, volume):
+        """The Empty patch the split rig plays through, at patch volume `volume`."""
+        patch = Patch.blank(DI_NAME, self.model)
+        patch.volume = volume
+        return patch
+
+    @contextlib.contextmanager
+    def _watching(self, fn):
+        """fn watches the pedal worker's idle passes while the block runs (none: nothing watches)."""
+        if fn and self.watch:
+            self.watch(fn)
+        try:
+            yield
+        finally:
+            if fn and self.unwatch:
+                self.unwatch(fn)
+
+    def _silence(self, job, loop):
+        """SILENCE_SECONDS recorded with nothing playing: the noise and the hum."""
+        import numpy as np
+        self._progress(job, "listening to the silence")
+        rec = loop.playrec(np.zeros(int(SILENCE_SECONDS * RATE)), lead=0, tail=0, stop=self._halt)
+        self._halted()
+        return rec
+
+    def _ping(self, loop, level_db):
+        """Play one chirp at level_db and read its return: (level, lag in samples). level holds sent_db,
+        back_db (the return's peak), gain_db (its least-squares gain against the chirp), echo_db and
+        clipped."""
+        import numpy as np
+
+        from . import sound
+        chirp = _chirp(level_db)
+        rec = loop.playrec(chirp, lead=LEAD, tail=CHIRP_TAIL, stop=self._halt)
+        self._halted()
+        lead = int(LEAD * RATE)
+        lag = sound.align(np.concatenate([np.zeros(lead), chirp]), rec)
+        back = np.asarray(rec[lead + lag:lead + lag + len(chirp)], "float64")
+        gain = float(np.dot(back, chirp[:len(back)]) / np.dot(chirp, chirp))
+        return {"sent_db": float(level_db), "back_db": _r2(sound.db(np.max(np.abs(back)))),
+                "gain_db": _r2(sound.db(abs(gain))), "echo_db": sound.echo_db(chirp, rec),
+                "clipped": sound.clipped(rec)}, lag
+
+    def _chirps(self, job, loop, noise_db, where):
+        """Play the chirp levels from the lowest up, and stop after a return peaks over CHIRP_TOP_DB.
+        [(level, lag)] for each level played, each level with its snr_db over noise_db."""
+        played = []
+        for k, level_db in enumerate(CHIRP_LEVELS):
+            self._progress(job, "playing test chirps " + where, k / len(CHIRP_LEVELS))
+            level, lag = self._ping(loop, level_db)
+            level["snr_db"] = _r2(level["back_db"] - noise_db)
+            played.append((level, lag))
+            if level["back_db"] > CHIRP_TOP_DB:
+                break
+        return played
+
+    def _play(self, job, loop, sent, doing, stomps=()):
+        """Play sent between LEAD s and TAIL s of silence, and record the return. A stomp thread follows the
+        play position: each stomp (seconds into sent, chain position, on) goes to the pedal worker
+        EARLY_SECONDS before it is due. When the pedal refuses one (it left the scratch slot), that stomp and
+        every later one are skipped. (recording, landed, refused): when each stomp's job returned, in seconds
+        into sent (None when skipped), and when the first refused one was due (None when none was)."""
+        landed, refused = [None] * len(stomps), []
+        done = threading.Event()
+        total = LEAD + len(sent) / RATE + TAIL
+
+        def stomper():
+            k = 0
+            while not done.wait(0.005):
+                at = loop.position()
+                if at is None:
+                    continue
+                self._progress(job, doing, at / total)
+                while k < len(stomps) and not refused and at - LEAD >= stomps[k][0] - EARLY_SECONDS:
+                    due, position, on = stomps[k]
+                    try:
+                        self._pedal("level match: a stomp",
+                                    lambda pedal, position=position, on=on: pedal.set_enabled(position, on))
+                    except PedalError:
+                        refused.append(due)
+                        break
+                    landed[k] = (loop.position() or at) - LEAD
+                    k += 1
+
+        thread = threading.Thread(target=stomper, name="level match stomps", daemon=True)
+        thread.start()
+        try:
+            rec = loop.playrec(sent, lead=LEAD, tail=TAIL, stop=self._halt)
+        finally:
+            done.set()
+            thread.join()
+        self._halted()
+        return rec, landed, refused[0] if refused else None
+
+    def _take(self, job, loop, gate, marks=None):
+        """Record through the gate until it closes, stop() is pressed, or the record watcher `marks` cuts the
+        take. Emits a level event 4 times a second from the last 250 ms of raw input."""
+        import numpy as np
+
+        from . import sound
+        recent = collections.deque(maxlen=round(LEVEL_EVERY * RATE / audio.BLOCK))
+        told = [0.0]
+
+        def on_block(block, stamp):
+            if marks:
+                marks.stamp(stamp, gate.fed + len(block))
+            state = gate.feed(block)
+            recent.append(block)
+            if stamp - told[0] >= LEVEL_EVERY:
+                told[0] = stamp
+                x = np.concatenate(recent)
+                self._emit("level", db=_r2(sound.rms_db(x)), peak_db=_r2(sound.db(np.max(np.abs(x)))),
+                           recording=state == "recording", seconds=_r2(gate.seconds),
+                           marks=marks.found(gate.started) if marks else [])
+            if state == "recording":
+                self._progress(job, "recording", gate.seconds * RATE / gate.max)
+            else:
+                self._progress(job, "waiting for you to play")
+            return state != "done" and not (marks and marks.cut)
+        with self._watching(marks):
+            loop.record(on_block, stop=self._halt)
+
+    def _checked(self, kind, checks, now):
+        """Keep a job's checks in rig.checks in place of the last ones of their kind. A dial check among them
+        sets rig.dial_at when it passed, and calls _dial_failed() when it did not. Hold the lock."""
+        rig = self.session["rig"]
+        rig["checks"] = [c for c in rig["checks"] if c["kind"] != kind] + checks
+        for c in checks:
+            if c["name"] == "dial" and c["passed"]:
+                rig["dial_at"] = now
+            elif c["name"] == "dial":
+                self._dial_failed()
+
+    def _dial_failed(self):
+        """A failed dial check: Measure waits for a passed calibrate, Record for a passed probe, and every
+        split clip recorded since the last passed dial check gets the unknown dial problem. Hold the lock."""
+        rig = self.session["rig"]
+        since = rig["dial_at"]
+        rig.update(calibrated_at=None, probed_at=None)
+        self._flag("split", lambda at: at > since)
+
+    def _flag(self, setup, when):
+        """Give each clip of `setup` whose recorded_at passes when() the unknown dial problem. Hold the lock."""
+        for clip in self._clips():
+            if clip["setup"] == setup and when(clip["recorded_at"]) and UNKNOWN_DIAL not in clip["problems"]:
+                self._update_clip(clip["name"], problems=clip["problems"] + [UNKNOWN_DIAL])
+
+    def _update_clip(self, name, **fields):
+        """Change fields in a clip's .json."""
+        info = {k: v for k, v in self._clip(name).items() if k != "name"}
+        self._write_clip(name, dict(info, **fields))
+
+    def _write_clip(self, name, info):
+        with open(self._path("di", name + ".json"), "w", encoding="utf-8") as f:
+            json.dump(info, f, indent=1)
+
+    def _curves(self, versions, base):
+        """LmSpectrum curves: the DI (its spectrum `base`), each (n, spectrum) in versions, then the reference
+        when there is one. Each is shifted so its total power equals the DI's. Hold the lock."""
+        curves = [("DI", None, base)] + [("v%d" % n, n, values) for n, values in versions]
+        ref = self._reference_measure()
+        if ref is not None:
+            curves.append(("Reference", self._find("ref")["approved"], ref["spectrum"]))
+        total = _power_db(base)
+        return [{"label": label, "version": n, "db": _shift(values, total)} for label, n, values in curves]
+
     # --- worked out on read ---
 
     def _summary(self, p):
@@ -428,21 +1353,29 @@ class LevelMatch:
                 "saved_slot": p["saved_slot"], "saved_version": p["saved_version"], "loudness_gap_lu": gap}
 
     def _steps(self, p):
-        """The seven plan steps. A step is done when its data says so, else skipped when it cannot
-        apply, else todo."""
-        rig, removed = self.session["rig"], _removed(p)
+        """The seven plan steps. A step is doing while a job works on it, else done when its data says so,
+        else skipped when it cannot apply, else todo. probe, hiz and calibrate work on every patch's
+        calibrate step."""
+        removed = _removed(p)
         measured = {v["n"] for v in p["versions"] if v["measure"]}
-        calibrated = (rig["calibrated_at"] is not None and (rig["setup"] == "swap" or rig["hiz_at"] is not None)
-                      and all(c["passed"] for c in rig["checks"] if c["kind"] == "calibrate"))
+        doing = self._step if self._job and (self._step == "calibrate" or self._job["patch"] == p["id"]) else None
         done = {"di": bool(p["clip"]) and os.path.isfile(self._path("di", p["clip"] + ".wav")),
-                "calibrate": calibrated, "baseline": 1 in measured,
+                "calibrate": self._is_calibrated(), "baseline": 1 in measured,
                 "propose": any(n["kind"] == "proposal" for n in p["notes"]),
                 "versions": any(n >= 2 for n in measured), "approve": p["approved"] is not None or removed,
                 "save": p["approved"] is not None and p["saved_version"] == p["approved"]}
         skipped = {"di": removed, "calibrate": False, "baseline": removed, "propose": p["id"] == "ref" or removed,
                    "versions": p["id"] == "ref" or p["approved"] == 1 or removed, "approve": False, "save": removed}
-        return [{"key": key, "label": label, "status": "done" if done[key] else "skipped" if skipped[key] else "todo"}
+        return [{"key": key, "label": label,
+                 "status": "doing" if key == doing else "done" if done[key] else "skipped" if skipped[key] else "todo"}
                 for key, label in STEPS]
+
+    def _is_calibrated(self):
+        """The calibrate step is done: rig.calibrated_at is set, every calibrate check passed, and on the
+        split rig the Hi-Z gain is measured."""
+        rig = self.session["rig"]
+        return (rig["calibrated_at"] is not None and (rig["setup"] == "swap" or rig["hiz_at"] is not None)
+                and all(c["passed"] for c in rig["checks"] if c["kind"] == "calibrate"))
 
     def _reference_measure(self):
         """The measure of ref's approved version, while its clip is from the rig's setup. Else None."""
@@ -517,6 +1450,13 @@ class LevelMatch:
         if info is None:
             return None
         return dict(info, name=name, setup=info.get("setup") or "swap", offset_db=info.get("offset_db") or 0.0)
+
+    def _existing_clip(self, name):
+        """The LmClip `name`: ValueError when di/ has no such clip."""
+        clip = self._clip(name)
+        if clip is None:
+            raise ValueError("there's no DI called %r" % name)
+        return clip
 
     def _clip_setup(self, name):
         clip = self._clip(name)
@@ -710,3 +1650,256 @@ def _write_and_select(pedal, patch, slot, replace):
 
 def _r2(value):
     return round(float(value), 2)
+
+
+def _check(kind, name, passed, good, bad):
+    """LmCheck: `good` says what passed, `bad` what to do when it did not."""
+    return {"kind": kind, "name": name, "passed": bool(passed), "text": good if passed else bad}
+
+
+def _loop_checks(played):
+    """The probe's delay, gain, echo and clipping checks, over the chirp levels that came back (BACK_DB over
+    the noise). (checks, gain_db, delay_ms): the medians over those levels. ValueError when none came back."""
+    import numpy as np
+    back = [(level, lag) for level, lag in played if level["snr_db"] >= BACK_DB]
+    if not back:
+        raise ValueError(NOTHING_BACK)
+    delays = [lag / RATE * 1000 for _, lag in back]
+    delay = float(np.median(delays))
+    moved = max(abs(d - delay) for d in delays)
+    echo = max(level["echo_db"] for level, _ in back)
+    gains = [level["gain_db"] for level, _ in back]
+    checks = [_check("probe", "delay", moved <= SAME_MS, "the delay is %.1f ms on every level" % delay,
+                     "the delay moves by %.1f ms between levels: something else plays into the loop" % moved),
+              _gain_check("probe", gains),
+              _check("probe", "echo", echo <= ECHO_DB, "no echo comes back",
+                     "an echo comes back at %.0f dB: turn off anything that plays the PC sound back into the loop"
+                     % echo),
+              _clip_check("probe", sum(level["clipped"] for level, _ in played))]
+    return checks, _r2(np.median(gains)), _r2(delay)
+
+
+def _gain_check(kind, gains):
+    spread = max(gains) - min(gains)
+    return _check(kind, "gain", spread <= SAME_DB, "the gain is the same on every level, within %.2f dB" % spread,
+                  "the gain moves by %.1f dB between levels: something in the loop squashes or gates the sound"
+                  % spread)
+
+
+def _clip_check(kind, clipped):
+    return _check(kind, "clipping", not clipped, "no sample clipped",
+                  "%d samples clipped: turn the monitor dial down" % clipped)
+
+
+def _marker_check(kind, marker_db):
+    if marker_db is None:
+        return _check(kind, "marker", False, "", "the marker is not checked: no chirp level came back clean, or "
+                                                 "the pedal left the scratch slot")
+    return _check(kind, "marker", abs(marker_db) <= MARKER_DB, "the marker is silent (%+.2f dB)" % marker_db,
+                  "the marker changes the level by %+.2f dB: it is not a silent stomp" % marker_db)
+
+
+def _mute_check(mute_db):
+    if mute_db is None:
+        return _check("probe", "mute", False, "", "the mute is not checked: no chirp level came back clean")
+    return _check("probe", "mute", mute_db < MUTE_DB, "patch volume 0 mutes the pedal (%.0f dB)" % mute_db,
+                  "patch volume 0 leaves the pedal at %.0f dB: it does not mute it" % mute_db)
+
+
+def _dial_check(kind, loop_db, kept_db):
+    """The split rig's dial check: the loop gain now against rig.loop_db."""
+    moved = loop_db - kept_db
+    return _check(kind, "dial", abs(moved) <= SAME_DB, "the monitor dial is where the Hi-Z gain left it",
+                  DIAL_MOVED % moved)
+
+
+def _chirp(level_db):
+    """The probe's test signal: a CHIRP_SECONDS log sweep from 150 Hz to 5 kHz in a Hann window, peaking at
+    level_db dBFS."""
+    import numpy as np
+    t = np.arange(int(CHIRP_SECONDS * RATE)) / RATE
+    rate = np.log(5000 / 150) / t[-1]
+    x = np.sin(2 * np.pi * 150 * (np.exp(rate * t) - 1) / rate) * np.hanning(len(t))
+    return x / np.max(np.abs(x)) * 10 ** (level_db / 20)
+
+
+def _gained(x, gain_db):
+    """x at gain_db more, as it goes out. ValueError when its peak passes audio.HOT."""
+    import numpy as np
+    y = np.asarray(x, "float64") * 10 ** (gain_db / 20)
+    peak = float(np.max(np.abs(y))) if len(y) else 0.0
+    if peak > audio.HOT:
+        raise ValueError(audio.TOO_HOT % (20 * np.log10(peak)))
+    return y
+
+
+def _line_up(sent, rec):
+    """The take: rec lined up with sent (on its first ALIGN_SECONDS) and cut to its length, with a clock
+    drift over 0.5 ms taken out. (take, lag, drift), lag and drift in samples. ValueError when the take
+    plays no louder than the noise before it: nothing came back."""
+    import numpy as np
+
+    from . import sound
+    lead, head = int(LEAD * RATE), int(ALIGN_SECONDS * RATE)
+    lag = sound.align(np.concatenate([np.zeros(lead), sent[:head]]), rec[:lead + head + int(LEAD * RATE)])
+    start = lead + lag
+    take = rec[start:start + len(sent)]
+    if sound.rms_db(take) < sound.rms_db(rec[:lead]) + TAKE_BACK_DB:
+        raise ValueError(NOTHING_BACK)
+    drift = sound.drift(sent, rec[start:])
+    if abs(drift) > 0.0005 * RATE:
+        take = sound.stretch(rec[start:start + len(sent) + int(round(drift))], -drift)[:len(sent)]
+    return np.asarray(take, "float64"), lag, drift
+
+
+def _stomped(patch, stomps, until):
+    """patch with every stomp up to `until` (clip seconds) applied: the state it plays in at that time."""
+    p = patch.copy()
+    for s in stomps:
+        if s["at_s"] <= until:
+            service.effect_in(p.chain, s["effect"]).enabled = s["on"]
+    return p
+
+
+def _apply(patch, change):
+    """One LmChange on patch, as /api/tweak takes it: {effect, knob, value} or {effect, on}, where effect is
+    a name or a 1-based chain number."""
+    fx = service.effect_in(patch.chain, change["effect"])
+    if "knob" in change:
+        if "value" not in change:
+            raise ValueError("a knob change needs a value: %r" % (change,))
+        try:
+            fx[change["knob"]] = int(change["value"])
+        except KeyError as err:             # a knob the effect does not have
+            raise ValueError(str(err.args[0])) from None
+    if "on" in change:
+        fx.enabled = bool(change["on"])
+
+
+def _changes(old, new):
+    """What a new version changes, in the pedal's knob names: "Comp ATTCK 1 → 0", "AnalogCho on → off",
+    "Patch volume 109 → 104". A knob reads as the pedal's screen shows it when the catalog knows how."""
+    lines, before, after = [], old.chain, new.chain
+    if [c.name for c in before] != [c.name for c in after]:
+        lines.append("chain %s → %s" % (" > ".join(c.name for c in before) or "empty",
+                                         " > ".join(c.name for c in after) or "empty"))
+    for a, b in zip(before, after):
+        if a.name != b.name:
+            continue
+        if a.enabled != b.enabled:
+            lines.append("%s %s → %s" % (b.name, "on" if a.enabled else "off", "on" if b.enabled else "off"))
+        for param in b.effect.params if b.effect else []:
+            x, y = a.slot.knobs[param.index], b.slot.knobs[param.index]
+            if x != y:
+                lines.append("%s %s %s → %s" % (b.name, param.name, param.shown(x) or x, param.shown(y) or y))
+    if old.volume != new.volume:
+        lines.append("Patch volume %d → %d" % (old.volume, new.volume))
+    return lines
+
+
+def _colour(curve):
+    """An LmSpectrum curve's colour in the eq plot: the DI grey, the reference gold, each version its own."""
+    if curve["label"] == "DI":
+        return DI_COLOUR
+    if curve["label"] == "Reference":
+        return REF_COLOUR
+    return COLOURS[(curve["version"] - 1) % len(COLOURS)]
+
+
+def _power_db(values):
+    """A spectrum's total power, in dB."""
+    return 10 * math.log10(sum(10 ** (v / 10) for v in values) or 1e-30)
+
+
+def _shift(values, total_db):
+    """A spectrum moved so its total power is total_db."""
+    move = total_db - _power_db(values)
+    return [_r2(v + move) for v in values]
+
+
+class _Stopped(Exception):
+    """stop() ended the job: it ends with the error "stopped"."""
+
+
+class _Marks:
+    """The record watcher. On each idle pass of the pedal worker (about every 50 ms) it reads the pedal's
+    edit echoes, and every POLL_SECONDS the edit buffer. It logs a mark for each footswitch it watches, and
+    cuts the take when the pedal leaves the scratch slot or the scratch slot changes, footswitches aside.
+    Swap: the marker only. Split: every effect, each mark with its name. A mark sits at the end of the last
+    block recorded before the watcher saw the change."""
+
+    def __init__(self, patch, scratch, split):
+        self.scratch, self.split = scratch, split
+        self.names = {c.position: c.name for c in patch.chain} if split else {0: MARKER}
+        self.on = {at: patch.slots[at].enabled for at in self.names}
+        self.marks = []                         # (stream sample, chain position, on)
+        self.cut = None                         # (stream sample, "left" or "changed")
+        self._base = self._alike(patch)
+        self._samples, self._stamps = [], []    # each block's last stream sample, and when it arrived
+        self._next = 0.0
+
+    def stamp(self, stamp, sample):
+        """A block ending on stream sample `sample` arrived at `stamp` (time.perf_counter())."""
+        self._samples.append(sample)
+        self._stamps.append(stamp)
+
+    def __call__(self, pedal, events):
+        now = time.perf_counter()
+        if self.cut:
+            return
+        for ev in events:
+            if ev["type"] == "patch" and ev["slot"] != self.scratch:
+                self.cut = (self._sample(now), "left")
+                return
+            if ev["type"] == "edit" and ev["param"] == P.PARAM_ON_OFF and ev["target"] in self.on:
+                self._switch(ev["target"], bool(ev["value"]), now)
+        if now < self._next:
+            return
+        self._next = now + POLL_SECONDS
+        buffer = pedal.edit_buffer()
+        if not same_sound(self._alike(buffer), self._base):
+            self.cut = (self._sample(now), "changed" if pedal.current() == self.scratch else "left")
+            return
+        for at in self.on:
+            self._switch(at, buffer.slots[at].enabled, now)
+
+    def found(self, started, length=None):
+        """The marks so far, in clip seconds: from the take's first kept sample `started` (every mark at 0
+        while it is None), clamped to 0, and with length (samples) none past the clip's end."""
+        out = []
+        for sample, at, on in list(self.marks):
+            offset = 0 if started is None else max(0, sample - started)
+            if length is None or offset <= length:
+                out.append(dict({"at_s": _r2(offset / RATE), "on": on}, **({"effect": self.names[at]} if self.split
+                                                                            else {})))
+        return out
+
+    def _switch(self, at, on, now):
+        if self.on[at] != on:
+            self.on[at] = on
+            self.marks.append((self._sample(now), at, on))
+
+    def _alike(self, patch):
+        """patch with every watched footswitch off, so only the rest of its sound compares."""
+        alike = patch.copy()
+        for at in self.on:
+            alike.slots[at].enabled = False
+        return alike
+
+    def _sample(self, now):
+        """The last stream sample recorded before `now`."""
+        k = bisect.bisect_right(self._stamps, now)
+        return self._samples[k - 1] if k else 0
+
+
+class _Left:
+    """The measure watcher: the play position, in seconds into the excerpt, when the pedal first said it
+    left the scratch slot."""
+
+    def __init__(self, scratch, loop):
+        self.scratch, self.loop, self.at = scratch, loop, None
+
+    def __call__(self, pedal, events):
+        if self.at is None and any(ev["type"] == "patch" and ev["slot"] != self.scratch for ev in events):
+            position = self.loop.position()
+            self.at = None if position is None else max(0.0, position - LEAD)

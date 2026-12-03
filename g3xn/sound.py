@@ -6,6 +6,7 @@ the patch squashes, its tone, and PNG pictures an agent or the app can show.
     drift(ref, rec)               how many samples rec drifts from ref over ref's length
     squash(sent, take, baseline)  the take's level against the sent signal's (an LmSquash dict)
     response, eq_bands, null_db   the take against its DI
+    echo_db, tones                the probe's echo and hum
     spectrum, envelope            what the Levels screen draws
     wave_picture, eq_picture      PNG files, drawn with numpy and zlib only
 
@@ -139,6 +140,27 @@ def stretch(x, extra):
     takes a clock drift out."""
     x = np.asarray(x, "float64")
     return np.interp(np.linspace(0, len(x) - 1, len(x) + int(round(extra))), np.arange(len(x)), x)
+
+
+def echo_db(ref, rec, after_s=0.02):
+    """The strongest echo of ref in rec, in dB against its main arrival: the highest cross-correlation
+    at least after_s after the strongest one. SILENT when rec ends before that."""
+    ref, rec = np.asarray(ref, "float64"), np.asarray(rec, "float64")
+    n = 1 << int(np.ceil(np.log2(len(ref) + len(rec))))
+    corr = np.abs(np.fft.irfft(np.fft.rfft(rec, n) * np.conj(np.fft.rfft(ref, n)), n))[:len(rec)]
+    main = int(np.argmax(corr))
+    later = corr[main + int(after_s * RATE):]
+    return _r2(db(np.max(later) / max(float(corr[main]), 1e-30))) if len(later) else SILENT
+
+
+def tones(x, count=5, below=2000.0):
+    """The loudest steady tones in x under `below` Hz, loudest first: [{"hz", "db"}], each in dBFS as
+    the RMS of a sine at that level. Mains hum and its harmonics show up here."""
+    power = _power(x) * 2 / np.sum(np.hanning(WELCH)) ** 2
+    freq = np.fft.rfftfreq(WELCH, 1 / RATE)
+    k = np.arange(1, len(power) - 1)
+    k = k[(power[k] >= power[k - 1]) & (power[k] > power[k + 1]) & (freq[k] < below)]
+    return [{"hz": _r2(freq[i]), "db": _r2(10 * np.log10(power[i] + 1e-30))} for i in k[np.argsort(-power[k])][:count]]
 
 
 def squash(sent, take, baseline=None):

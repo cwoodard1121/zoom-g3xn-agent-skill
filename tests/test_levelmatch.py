@@ -1,6 +1,7 @@
 """The level match engine on the virtual pedal: the walk-through session (queue, plan steps, notes,
-decisions, slots and the rig). No test opens a sound device: every class puts a fake sounddevice
-module in audio._sd."""
+decisions, slots and the rig), and the jobs that play sound through SimLoop (record, probe, Hi-Z
+gain, calibrate, measure, listen). No test opens a sound device: every class puts a fake
+sounddevice module in audio._sd."""
 import pin_mode  # noqa: F401  (G3Xn mode for these tests)
 import copy
 import glob
@@ -8,12 +9,13 @@ import importlib.util
 import json
 import os
 import threading
+import time
 import unittest
 
 import lm_fixtures
-from lm_fixtures import GIG
+from lm_fixtures import GIG, RATE
 from g3xn import Patch, PedalError, audio
-from g3xn.pedal import same_patch_bytes
+from g3xn.pedal import same_patch_bytes, same_sound
 
 HAVE_NUMPY = importlib.util.find_spec("numpy") is not None
 try:
@@ -27,6 +29,10 @@ FRESH_RIG = {"setup": "swap", "output": "BenQ", "input": "Rocksmith", "playback_
              "delay_ms": None, "baseline_slope": None, "calibrated_at": None, "probed_at": None, "hiz_gain_db": None,
              "hiz_at": None, "loop_db": None, "dial_at": None, "checks": []}
 ORDER = "save or remove p107 first: slots follow the set order (or send slot)"
+UNKNOWN_DIAL = "recorded at an unknown monitor dial: record it again"
+OTHER_RIG = "a was recorded on the swap rig: record it again, or switch the rig back"
+METRICS = {"loudness_lufs", "vu_db", "vu_top_db", "peak_db", "peak_raw_db", "crest_db", "clipped", "offset_db",
+           "vs_di", "vs_reference_lu", "squash", "delay_ms", "drift_ms", "null_db", "eq_vs_di"}
 
 
 def read(path):
@@ -506,6 +512,759 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(after, before)
         audio._sd = fake
         self.assertTrue(self.lm.state()["installed"])
+
+
+@unittest.skipUnless(HAVE_NUMPY, "level match needs numpy: pip install g3xn[levelmatch]")
+@unittest.skipIf(daemon is None, "pip install g3xn[app] to test the pedal worker")
+class EngineTest(unittest.TestCase):
+    """The jobs on a started pedal worker, with sound from SimLoop through the virtual pedal. Each job
+    makes its own loop with make_loop, so a test changes the sound by setting self.process,
+    self.guitar, self.speed, self.noise_db, self.hiz, self.aux or self.dial before it starts a job."""
+
+    def setUp(self):
+        lm_fixtures.use_fake_sd(self)
+        self.folder = lm_fixtures.temp_folder(self)
+        self.backup = lm_fixtures.backup_folder(self)
+        self.vp = lm_fixtures.utb_pedal()
+        self.worker = lm_fixtures.started_worker(self.vp)
+        self.addCleanup(self.worker.stop)
+        self.events = []
+        self.dial = 1.0                          # the monitor dial: both mixer channels go through it
+        self.process = self.gain(0.0)
+        self.guitar = lm_fixtures.synthetic_di(10)
+        self.speed, self.noise_db, self.hiz, self.aux = 8, -82.0, None, "pedal"
+        self.loop = None
+        self.lm = LevelMatch(self.folder, "g3xn", self.worker.submit, self.events.append, self.worker.watch,
+                             self.worker.unwatch, sound=self.make_loop, names=lambda: dict(self.worker.names))
+        self.addCleanup(self.lm.close)           # runs first: no job outlives the worker or the folder
+        self.lm.build_queue(self.backup, GIG)
+
+    def make_loop(self, output, input):
+        self.loop = audio.SimLoop(self.vp, process=self.process, guitar=self.guitar, speed=self.speed,
+                                  noise_db=self.noise_db, hiz=self.hiz, aux=self.aux)
+        return self.loop
+
+    def gain(self, db):
+        """The fixture pedal, then the monitor dial, then `db` more."""
+        return lambda x, patch: lm_fixtures.volume_gain(x, patch) * self.dial * 10 ** (db / 20)
+
+    # --- helpers ---
+
+    def finish(self, job, seconds=60):
+        """How the job ended (LmDone). It and every event so far must turn into JSON, as the daemon sends them."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            last = self.lm.job()["last"]
+            if last and last["job"]["id"] == job["id"]:
+                json.dumps([last, list(self.events)])
+                return last
+            time.sleep(0.02)
+        self.fail("the %s job did not end: %s" % (job["kind"], self.lm.job()))
+
+    def result(self, job):
+        done = self.finish(job)
+        self.assertIsNone(done["error"], done["error"])
+        return done["result"]
+
+    def wait_until(self, check, seconds=30):
+        deadline = time.time() + seconds
+        while not check():
+            if time.time() > deadline:
+                self.fail("waited %d s in vain: %s" % (seconds, self.lm.job()))
+            time.sleep(0.005)
+
+    def wait_doing(self, text):
+        """Wait until the running job's doing starts with text."""
+        self.wait_until(lambda: (self.lm.job()["job"] or {}).get("doing", "").startswith(text))
+
+    def played(self, seconds):
+        """Wait until the playback has sent `seconds` of the excerpt, after the 0.3 s lead."""
+        self.wait_until(lambda: (self.loop.position() or 0) >= 0.3 + seconds)
+
+    def on(self, effect):
+        """The effect is in the virtual pedal's edit buffer, switched on."""
+        return any(c.name == effect and c.enabled for c in self.vp.buffer.chain)
+
+    def steps(self, pid):
+        return {s["key"]: s["status"] for s in self.lm.patch(pid)["steps"]}
+
+    def rig(self):
+        return self.lm.state()["rig"]
+
+    def clips(self):
+        return {c["name"]: c for c in self.lm.state()["clips"]}
+
+    def version_bytes(self, pid, n):
+        with open(os.path.join(self.folder, "versions", pid, "v%d.zptc" % n), "rb") as f:
+            return f.read()
+
+    def probe_first(self):
+        """Aux in, a passing probe, then guitar in: what a swap recording needs."""
+        self.lm.set_rig(cable="aux")
+        probe = self.result(self.lm.probe())
+        self.assertTrue(probe["passed"], probe["checks"])
+        self.lm.set_rig(cable="guitar")
+
+    def record(self, clip, pid="p107", **options):
+        return self.result(self.lm.record(clip, pid=pid, **dict({"min_seconds": 1, "quiet_seconds": 0.5}, **options)))
+
+    def ready(self, clip="a", pid="p107"):
+        """Probe, record the clip for pid, then aux in and solve the gain on the whole clip."""
+        self.probe_first()
+        self.record(clip, pid)
+        self.lm.set_rig(cable="aux")
+        calibration = self.result(self.lm.calibrate(clip=clip, start_s=0.0, seconds=0.0))
+        self.assertTrue(calibration["passed"], calibration["checks"])
+
+    def measure(self, pid="p107", **options):
+        return self.result(self.lm.measure(pid, **options))
+
+    def split_first(self):
+        """The split rig, with the Hi-Z channel at +6 dB: a passing Hi-Z gain, then a passing probe. The guitar
+        plays 6 dB softer, so the +6 dB channel does not clip its -6 dBFS peak."""
+        self.hiz = lambda x: x * 2 * self.dial
+        self.guitar = self.guitar / 2
+        self.lm.set_rig(setup="split")
+        self.aux = "hiz"
+        hiz = self.result(self.lm.hiz())
+        self.assertTrue(hiz["passed"], hiz["checks"])
+        self.aux = "pedal"
+        probe = self.result(self.lm.probe())
+        self.assertTrue(probe["passed"], probe["checks"])
+
+    # --- recording a DI ---
+
+    def test_record_di_logs_a_stomp_mark(self):
+        self.probe_first()
+        self.speed, self.guitar = 1, lm_fixtures.synthetic_di(2.5)
+        job = self.lm.record("aygbmg", pid="p107", min_seconds=1, quiet_seconds=0.5)
+        self.wait_doing("recording")
+        self.assertEqual(self.steps("p107")["di"], "doing")
+        time.sleep(0.5)
+        at = self.loop.position() - self.lm.gate.started / RATE
+        self.vp.press(0)                                            # the marker, at chain position 1
+        clip = self.result(job)
+        self.assertEqual(len(clip["marks"]), 1, clip["marks"])
+        mark = clip["marks"][0]
+        self.assertTrue(mark["on"])
+        self.assertNotIn("effect", mark)
+        self.assertAlmostEqual(mark["at_s"], at, delta=0.5)
+        self.assertEqual((clip["name"], clip["setup"], clip["offset_db"]), ("aygbmg", "swap", 0.0))
+        for ext in (".wav", ".json"):
+            self.assertTrue(os.path.isfile(os.path.join(self.folder, "di", "aygbmg" + ext)))
+        self.assertEqual(self.lm.patch("p107")["clip"], "aygbmg")
+        self.assertEqual(self.steps("p107")["di"], "done")
+        levels = [e for e in self.events if e["kind"] == "level"]
+        self.assertTrue(levels)
+        for event in levels:
+            self.assertTrue({"db", "peak_db", "recording", "seconds", "marks"} <= set(event), event)
+
+    def test_record_refuses_aux_and_measure_refuses_guitar(self):
+        refusals = [(None, self.lm.probe, "say which cable is in first: Guitar in or Aux in"),
+                    ("aux", lambda: self.lm.record("x", pid="p107"),
+                     "the aux cable is plugged in: plug the guitar into the pedal, then press Guitar in"),
+                    ("guitar", lambda: self.lm.measure("p107"),
+                     "the guitar is plugged in: put the aux cable in the pedal input, then press Aux in")]
+        for cable, call, text in refusals:
+            if cable:
+                self.lm.set_rig(cable=cable)
+            with self.assertRaises(PedalError) as ctx:
+                call()
+            self.assertEqual(str(ctx.exception), text)
+        self.assertIsNone(self.lm.job()["job"])
+
+    def test_record_needs_a_passed_probe(self):
+        self.lm.set_rig(cable="guitar")
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.record("x", pid="p107")
+        self.assertEqual(str(ctx.exception), "probe the loop first: the marker is not checked yet")
+        self.probe_first()
+        self.record("a")
+        refusals = [("Not A Name", "a DI name is lowercase letters, digits and dashes, up to 60"),
+                    ("a", "there's already a DI called 'a': pick another name, or send replace=true")]
+        for name, text in refusals:
+            with self.assertRaises(ValueError) as ctx:
+                self.lm.record(name, pid="p107")
+            self.assertEqual(str(ctx.exception), text)
+        self.assertEqual(self.record("a", replace=True)["name"], "a")
+
+    def test_record_ends_when_the_scratch_slot_changes(self):
+        self.probe_first()
+        self.speed, self.guitar = 1, lm_fixtures.synthetic_di(6)
+        for name, change, problem in (("left", lambda: self.vp.stomp(1), "the pedal left the scratch slot at"),
+                                      ("changed", lambda: self.vp.turn_knob(0, 0, 30), "the scratch slot changed at")):
+            job = self.lm.record(name, pid="p107", min_seconds=5)
+            self.wait_doing("recording")
+            time.sleep(1.0)
+            at = self.loop.position() - self.lm.gate.started / RATE
+            change()
+            clip = self.result(job)
+            self.assertTrue(at - 0.55 <= clip["seconds"] <= at, (at, clip["seconds"]))
+            ends = [p for p in clip["problems"] if p.startswith(problem) and p.endswith(": the clip ends there")]
+            self.assertTrue(ends, clip["problems"])
+
+    def test_clipped_di_is_flagged_and_refused(self):
+        self.ready()
+        self.lm.set_rig(cable="guitar")
+        self.guitar = self.guitar * 100                             # +40 dB
+        clip = self.record("hot")
+        self.assertGreater(clip["clipped"], 0)
+        self.assertIn("the DI clipped %d samples: turn the monitor dial down, calibrate (offset), and record it again"
+                      % clip["clipped"], clip["problems"])
+        self.lm.set_rig(cable="aux")
+        for call in (lambda: self.lm.calibrate(clip="hot"), lambda: self.lm.measure("p107")):
+            with self.assertRaises(PedalError) as ctx:
+                call()
+            self.assertEqual(str(ctx.exception), "hot clipped while it was recorded: record it again")
+
+    def test_noise_under_the_playing_is_a_problem(self):
+        self.guitar = lm_fixtures.synthetic_di(4)
+        self.probe_first()
+        self.noise_db = -50.0
+        clip = self.record("noisy", max_seconds=8)
+        self.assertAlmostEqual(clip["noise_db"], -50, delta=3)
+        self.assertIn("the DI has %.0f dBFS of noise under the playing: check the pedal's mixer channel is silent and "
+                      "no Windows sound plays" % clip["noise_db"], clip["problems"])
+        self.noise_db = -82.0
+        clip = self.record("quiet")
+        self.assertLess(clip["noise_db"], -60)
+        self.assertFalse([p for p in clip["problems"] if p.startswith("the DI has")], clip["problems"])
+
+    # --- probe and calibrate ---
+
+    def test_probe_passes_on_a_clean_loop(self):
+        self.lm.set_rig(cable="aux")
+        job = self.lm.probe()
+        self.assertEqual((job["kind"], job["patch"]), ("probe", None))
+        self.wait_doing("playing")
+        self.assertEqual(self.steps("p106")["calibrate"], "doing")
+        probe = self.result(job)
+        self.assertTrue(probe["passed"], probe["checks"])
+        self.assertAlmostEqual(probe["delay_ms"], 79, delta=1)
+        self.assertAlmostEqual(probe["marker_db"], 0, delta=0.2)
+        self.assertIsNone(probe["mute_db"])
+        self.assertEqual([c["name"] for c in probe["checks"]], ["delay", "gain", "echo", "clipping", "marker"])
+        self.assertEqual({c["kind"] for c in probe["checks"]}, {"probe"})
+        self.assertLess(probe["noise_db"], -70)
+        self.assertLessEqual(len(probe["hum"]), 5)
+        self.assertTrue(probe["levels"])
+        for level in probe["levels"]:
+            self.assertEqual(set(level), {"sent_db", "back_db", "gain_db", "snr_db", "echo_db", "clipped"})
+            self.assertAlmostEqual(level["gain_db"], 0, delta=0.5)
+        rig = self.rig()
+        self.assertIsNotNone(rig["probed_at"])
+        self.assertEqual(rig["checks"], probe["checks"])
+        self.assertEqual(self.vp.buffer.chain[0].name, "Gt GEQ 7")
+        self.assertFalse(self.vp.buffer.chain[0].enabled)          # the marker is off again
+
+    def test_calibrate_solves_gain_and_checks_marker(self):
+        self.process = self.gain(-1.0)
+        self.probe_first()
+        self.record("a")
+        self.lm.set_rig(cable="aux")
+        calibration = self.result(self.lm.calibrate())             # the newest clip, from 5 s for 15 s
+        self.assertEqual((calibration["clip"], calibration["solve"]), ("a", "gain"))
+        self.assertAlmostEqual(calibration["playback_gain_db"], 1.0, delta=0.1)
+        self.assertEqual(calibration["offset_db"], 0.0)
+        self.assertAlmostEqual(calibration["marker_db"], 0, delta=0.2)
+        self.assertAlmostEqual(calibration["baseline_slope"], 1.0, delta=0.03)
+        self.assertAlmostEqual(calibration["delay_ms"], 79, delta=1)
+        self.assertLess(calibration["null_db"], -10)
+        self.assertTrue(calibration["passed"], calibration["checks"])
+        self.assertEqual([c["name"] for c in calibration["checks"]],
+                         ["level", "clipping", "response", "null", "marker"])
+        self.assertEqual({(c["kind"], c["passed"]) for c in calibration["checks"]}, {("calibrate", True)})
+        for path in (calibration["take"], calibration["plots"]["eq"]):
+            self.assertTrue(os.path.isfile(path), path)
+        rig = self.rig()
+        self.assertEqual((rig["playback_gain_db"], rig["offset_db"], rig["baseline_slope"]),
+                         (calibration["playback_gain_db"], 0.0, calibration["baseline_slope"]))
+        self.assertIsNotNone(rig["calibrated_at"])
+        self.assertEqual(self.steps("p107")["calibrate"], "done")
+        self.assertFalse(self.vp.buffer.chain[0].enabled)          # the marker is off again
+
+    def test_calibrate_offset_keeps_gain(self):
+        self.process = self.gain(-1.0)
+        self.ready()
+        self.process = self.gain(-4.0)
+        calibration = self.result(self.lm.calibrate())
+        self.assertEqual(calibration["solve"], "offset")
+        self.assertAlmostEqual(calibration["playback_gain_db"], 1.0, delta=0.1)
+        self.assertAlmostEqual(calibration["offset_db"], 3.0, delta=0.1)
+        rig = self.rig()
+        self.assertAlmostEqual(rig["playback_gain_db"], 1.0, delta=0.1)
+        self.assertAlmostEqual(rig["offset_db"], 3.0, delta=0.1)
+
+    def test_clip_offset_keeps_levels_across_the_dial(self):
+        self.ready()
+        first = self.measure()["measure"]
+        self.dial = 10 ** (-4 / 20)
+        calibration = self.result(self.lm.calibrate(clip="a", start_s=0.0, seconds=0.0))
+        self.assertEqual(calibration["solve"], "offset")
+        self.assertAlmostEqual(calibration["offset_db"], 4.0, delta=0.1)
+        self.lm.set_rig(cable="guitar")
+        self.assertAlmostEqual(self.record("b")["offset_db"], 4.0, delta=0.1)
+        self.lm.set_rig(cable="aux")
+        second = self.measure()["measure"]
+        self.assertEqual(second["clip"], "b")
+        self.assertAlmostEqual(second["metrics"]["vs_di"]["level_db"], 6.0, delta=0.2)
+        self.assertAlmostEqual(second["metrics"]["loudness_lufs"], first["metrics"]["loudness_lufs"], delta=0.2)
+        self.dial = 10 ** (-8 / 20)
+        self.lm.set_rig(cable="guitar")
+        self.record("c", pid="p106")
+        self.lm.set_rig(cable="aux")
+        self.result(self.lm.calibrate(start_s=0.0, seconds=0.0))   # the newest clip: c
+        clips = self.clips()
+        self.assertIn(UNKNOWN_DIAL, clips["c"]["problems"])
+        self.assertNotIn(UNKNOWN_DIAL, clips["a"]["problems"])
+
+    # --- measuring versions ---
+
+    def test_measure_v1_reads_patch_gain(self):
+        self.ready()
+        version = self.measure()
+        self.assertEqual((version["n"], version["label"]), (1, "v1 as backed up"))
+        measure = version["measure"]
+        self.assertEqual(set(measure["metrics"]), METRICS)
+        self.assertAlmostEqual(measure["metrics"]["vs_di"]["level_db"], 6.0, delta=0.2)
+        self.assertAlmostEqual(measure["metrics"]["delay_ms"], 79, delta=1)
+        self.assertEqual(measure["metrics"]["drift_ms"], 0.0)               # a clip under 12 s
+        self.assertEqual([b["hz"] for b in measure["metrics"]["eq_vs_di"]], [63, 125, 250, 500, 1000, 2000, 4000, 8000])
+        self.assertEqual(len(measure["spectrum"]), 61)
+        self.assertEqual((measure["clip"], measure["start_s"]), ("a", 0.0))
+        self.assertIsNone(measure["deltas"]["vs_previous"])
+        self.assertTrue(os.path.isfile(measure["take"]))
+        self.assertEqual(self.steps("p107")["baseline"], "done")
+        self.assertEqual(self.lm.patch("p107")["versions"][0]["measure"], measure)
+
+    def test_new_version_from_changes_keeps_hidden_knobs(self):
+        self.ready()
+        self.measure()
+        v2 = self.measure(from_version=1, volume=100, why="as loud as UTB")
+        self.assertEqual((v2["n"], v2["label"], v2["changed"], v2["why"], v2["source"]),
+                         (2, "v2", ["Patch volume 106 → 100"], "as loud as UTB", "app"))
+        self.assertAlmostEqual(v2["measure"]["deltas"]["vs_previous"]["loudness_lu"], -6.0, delta=0.2)
+        expected = Patch.decode(self.version_bytes("p107", 1))
+        expected.volume = 100
+        self.assertEqual(self.version_bytes("p107", 2), expected.encode())
+        v3 = self.measure(from_version=2, changes=[{"effect": "Comp", "knob": "Sense", "value": 9},
+                                                   {"effect": "cho", "on": True}], source="claude")
+        self.assertEqual((v3["changed"], v3["source"]), (["Comp Sense 6 → 9", "AnalogCho off → on"], "claude"))
+        refusals = [({"version": 1, "from_version": 1}, "give one of version, from_version or tone"),
+                    ({"from_version": 1, "changes": [{"effect": "Delay", "on": True}]},
+                     "this patch has no Delay (it has Comp, MS 1959, AnalogCho)"),
+                    ({"version": 9}, "p107 has no version 9")]
+        for body, text in refusals:
+            with self.assertRaises(ValueError) as ctx:
+                self.lm.measure("p107", **body)
+            self.assertEqual(str(ctx.exception), text)
+        self.assertEqual(len(self.lm.patch("p107")["versions"]), 3)
+
+    def test_compressor_reads_as_squash(self):
+        self.ready()
+        version = self.measure(from_version=1, changes=[{"effect": "Comp", "on": True}])
+        self.assertEqual(version["changed"], ["Comp off → on"])
+        squash = version["measure"]["metrics"]["squash"]
+        self.assertAlmostEqual(squash["slope"], 0.5, delta=0.05)
+        self.assertAlmostEqual(squash["vs_empty"], 2.0, delta=0.2)
+
+    def test_stomps_replay_on_time_and_reset(self):
+        self.guitar = lm_fixtures.synthetic_di(3)
+        self.ready()
+        self.lm.set_patch("p107", stomps=[{"at_s": 1.0, "effect": "AnalogCho", "on": True}])
+        self.speed = 1
+        stomps = self.measure()["measure"]["stomps"]
+        self.assertEqual([(s["at_s"], s["effect"], s["on"]) for s in stomps], [(1.0, "AnalogCho", True)])
+        self.assertAlmostEqual(stomps[0]["landed_s"], 1.0, delta=0.3)
+        self.assertFalse(self.on("AnalogCho"))                     # back as v1 stores it
+
+    def test_clipping_is_a_problem(self):
+        self.ready()
+        self.process = self.gain(40.0)
+        measure = self.measure()["measure"]
+        clipped = measure["metrics"]["clipped"]
+        self.assertGreater(clipped, 0)
+        self.assertIsNone(measure["metrics"]["squash"])
+        self.assertIn("the recording side clipped %d samples: turn the monitor dial down, then calibrate again "
+                      "(recorder offset)" % clipped, measure["problems"])
+
+    def test_reference_and_gap(self):
+        self.ready(clip="strum", pid="ref")
+        self.measure("ref")
+        reference = self.lm.state()["reference"]
+        self.assertEqual((reference["patch"], reference["version"], reference["clip"]), ("ref", 1, "strum"))
+        self.measure("ref", from_version=1, volume=100)                    # ref v2: nobody approved it
+        self.assertEqual(self.lm.state()["reference"], reference)
+        self.lm.set_patch("p107", clip="strum")
+        measure = self.measure()["measure"]
+        gap = measure["metrics"]["vs_reference_lu"]
+        self.assertAlmostEqual(gap, measure["metrics"]["loudness_lufs"] - reference["loudness_lufs"], delta=0.01)
+        self.assertEqual(measure["deltas"]["vs_reference"]["loudness_lu"], gap)
+        self.assertEqual(self.lm.patch("p107")["loudness_gap_lu"], gap)
+        self.lm.decide("ref", "approve", 2, "", "app")
+        after = self.lm.state()["reference"]
+        self.assertEqual(after["version"], 2)
+        p107 = self.lm.patch("p107")
+        moved = p107["versions"][0]["measure"]["metrics"]["vs_reference_lu"]
+        self.assertAlmostEqual(moved, measure["metrics"]["loudness_lufs"] - after["loudness_lufs"], delta=0.01)
+        self.assertNotAlmostEqual(moved, gap, delta=0.5)
+        self.assertEqual(p107["loudness_gap_lu"], moved)
+        session = read(os.path.join(self.folder, "session.json"))
+        self.assertNotIn("vs_reference_lu", session)
+        self.assertNotIn("loudness_gap_lu", session)
+
+    def test_switching_patch_mid_measure_skips_stomps(self):
+        self.guitar = lm_fixtures.synthetic_di(3)
+        self.ready()
+        self.lm.set_patch("p107", stomps=[{"at_s": 2.0, "effect": "AnalogCho", "on": True}])
+        before = self.vp.slots[1]
+        self.speed = 1
+        job = self.lm.measure("p107")
+        self.played(1.0)
+        self.vp.stomp(1)                                            # a footswitch patch change
+        measure = self.result(job)["measure"]
+        self.assertIsNone(measure["stomps"][0]["landed_s"])
+        self.assertTrue([p for p in measure["problems"] if p.startswith("the pedal left the scratch slot at")],
+                        measure["problems"])
+        self.assertEqual(self.vp.slots[1], before)
+        self.assertEqual(self.vp.current, 1)
+
+    def test_push_is_read_back(self):
+        self.ready()
+        self.measure()
+        self.vp.live_edits_work = False
+        seen, process = [], self.process
+        self.process = lambda x, patch: (seen.append(patch), process(x, patch))[1]
+        self.measure(from_version=1, changes=[{"effect": "Comp", "knob": "Sense", "value": 9}])
+        self.assertTrue(same_sound(seen[0], Patch.decode(self.version_bytes("p107", 2))))
+
+    def test_scratch_change_mid_take_is_problem_7(self):
+        self.guitar = lm_fixtures.synthetic_di(3)
+        self.ready()
+        self.speed = 1
+        job = self.lm.measure("p107")
+        self.played(1.0)
+        self.vp.press(3)                                            # AnalogCho, at raw chain position 3
+        measure = self.result(job)["measure"]
+        self.assertIn("the scratch slot changed during the take: measure again", measure["problems"])
+        self.assertFalse(self.on("AnalogCho"))                     # the reset put it back
+
+    def test_plots_and_wave_and_spectrum(self):
+        self.ready(pid="ref")
+        self.measure("ref")
+        self.lm.set_patch("p107", clip="a", start_s=1.0, seconds=4.0)
+        measure = self.measure()["measure"]
+        self.assertEqual(measure["plots"]["wave"], os.path.join(self.folder, "plots", "p107-v1-wave.png"))
+        for path in (measure["plots"]["wave"], measure["plots"]["eq"], measure["take"]):
+            self.assertTrue(os.path.isfile(path), path)
+        self.assertEqual((measure["start_s"], measure["seconds"]), (1.0, 4.0))
+        wave = self.lm.wave("p107", version=1, columns=500)
+        self.assertEqual((wave["start_s"], wave["seconds"], wave["columns"]), (1.0, 4.0, 500))
+        for track in ("di", "take"):
+            self.assertEqual([len(wave[track][k]) for k in ("min", "max", "rms")], [500] * 3)
+        only_di = self.lm.wave("p107")
+        self.assertIsNone(only_di["take"])
+        self.assertEqual(len(only_di["di"]["max"]), 1000)
+        spectrum = self.lm.spectrum("p107")
+        self.assertEqual(len(spectrum["hz"]), 61)
+        self.assertEqual([(c["label"], c["version"]) for c in spectrum["curves"]],
+                         [("DI", None), ("v1", 1), ("Reference", 1)])
+        for curve in spectrum["curves"]:
+            self.assertEqual(len(curve["db"]), 61)
+        refusals = [(lambda: self.lm.spectrum("p106", versions=[1]), "p106 v1 has no measure yet"),
+                    (lambda: self.lm.wave("p107", columns=50), "columns is 100 to 4000")]
+        for call, text in refusals:
+            with self.assertRaises(ValueError) as ctx:
+                call()
+            self.assertEqual(str(ctx.exception), text)
+
+    # --- listen, save, stop, busy ---
+
+    def test_listen_measures_live_playing(self):
+        self.ready(clip="strum", pid="ref")
+        self.measure("ref")
+        self.lm.set_rig(cable="guitar")
+        self.guitar = lm_fixtures.synthetic_di(3)
+        before = len(self.events)
+        listen = self.result(self.lm.listen("p107", seconds=5, quiet_seconds=0.5))
+        self.assertEqual((listen["n"], listen["version"]), (1, 1))
+        self.assertEqual(set(listen["levels"]), {"loudness_lufs", "vu_db", "vu_top_db", "peak_db", "peak_raw_db",
+                                                 "crest_db", "clipped", "offset_db"})
+        reference = self.lm.state()["reference"]
+        self.assertAlmostEqual(listen["vs_reference_lu"],
+                               listen["levels"]["loudness_lufs"] - reference["loudness_lufs"], delta=0.01)
+        self.assertEqual(len(listen["spectrum"]), 61)
+        self.assertTrue(os.path.isfile(listen["take"]))
+        self.assertTrue(0 < listen["seconds"] <= 5, listen["seconds"])
+        self.assertEqual(self.lm.patch("p107")["listens"], [listen])
+        levels = [e for e in self.events[before:] if e["kind"] == "level"]
+        self.assertTrue(levels)
+        self.assertEqual([e["marks"] for e in levels], [[]] * len(levels))
+
+    def test_save_writes_version_bytes_and_keeps_old(self):
+        self.ready()
+        self.measure(from_version=1, volume=100)
+        self.lm.decide("p107", "approve", 2, "", "app")
+        saved = self.lm.save("p107", slot=2)
+        self.assertEqual((saved["saved"], saved["slot"]), ("AYGBMG", 2))
+        stored = self.worker.submit("reading slot 2", lambda pedal: pedal.read_raw(2)).result(timeout=5)
+        self.assertTrue(same_patch_bytes(stored, self.version_bytes("p107", 2)))
+        self.assertEqual(self.vp.current, 2)
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.save("p107", slot=2)
+        self.assertEqual(str(ctx.exception), "slot 2 holds 'AYGBMG'. Ask the user before replacing it, then call "
+                                             "again with replace=true (or pick an Empty slot).")
+        saved = self.lm.save("p107", slot=2, replace=True)
+        self.assertEqual(Patch.load(saved["kept"]).name, "AYGBMG")
+        self.assertEqual(self.lm.patch("p107")["status"], "saved")
+
+    def test_stop_ends_a_job(self):
+        self.ready()
+        self.speed, self.guitar = 1, lm_fixtures.synthetic_di(30)
+        self.lm.set_rig(cable="guitar")
+        job = self.lm.listen("p107", seconds=60)
+        self.wait_doing("recording")
+        self.lm.stop(keep=False)
+        self.assertEqual(self.finish(job)["error"], "stopped")
+        self.assertEqual(self.lm.patch("p107")["listens"], [])
+
+        job = self.lm.record("kept", pid="p106", min_seconds=20)
+        self.wait_doing("recording")
+        time.sleep(0.5)
+        self.assertIsNone(self.lm.stop()["job"])                   # keep is the default
+        clip = self.result(job)
+        self.assertEqual(clip["name"], "kept")
+        self.assertGreater(clip["seconds"], 0.3)
+        self.assertEqual(self.lm.patch("p106")["clip"], "kept")
+
+        self.lm.set_patch("p107", stomps=[{"at_s": 0.5, "effect": "AnalogCho", "on": True}])
+        self.lm.set_rig(cable="aux")
+        job = self.lm.measure("p107")
+        self.wait_until(lambda: self.on("AnalogCho"))
+        self.lm.stop()
+        self.assertEqual(self.finish(job)["error"], "stopped")
+        self.assertFalse(self.on("AnalogCho"))                     # the reset runs in finally
+        self.assertIsNone(self.lm.patch("p107")["versions"][0]["measure"])
+
+    def test_busy_refuses_a_second_job(self):
+        self.ready()
+        self.lm.decide("p107", "approve", 1, "", "app")
+        self.speed, self.guitar = 1, lm_fixtures.synthetic_di(30)
+        self.lm.set_rig(cable="guitar")
+        job = self.lm.listen("p107", seconds=60)
+        self.assertEqual(self.lm.busy(), "listen")
+        calls = [lambda: self.lm.listen("p107"), self.lm.probe, lambda: self.lm.save("p107", slot=2),
+                 lambda: self.lm.set_rig(cable="aux"), lambda: self.lm.set_patch("p107", song="x"),
+                 lambda: self.lm.build_queue(self.backup, GIG, replace=True)]
+        for call in calls:
+            with self.assertRaises(PedalError) as ctx:
+                call()
+            self.assertEqual(str(ctx.exception), "level match is busy (listen): wait, or stop it first")
+        self.assertEqual(self.lm.set_patch("p106", song="Can't Stop (live)")["song"], "Can't Stop (live)")
+        self.assertNotIn("doing", self.steps("p107").values())     # a listen works on no plan step
+        self.lm.stop(keep=False)
+        self.finish(job)
+        self.assertIsNone(self.lm.busy())
+
+    # --- the split rig ---
+
+    def test_split_gates(self):
+        self.lm.set_rig(setup="split")
+        with self.assertRaises(ValueError) as ctx:
+            self.lm.record("x")
+        self.assertEqual(str(ctx.exception), "the split rig records a DI for one patch: send patch")
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.record("x", pid="p107")
+        self.assertEqual(str(ctx.exception), "probe the loop first: the mute is not checked yet")
+        probe = self.result(self.lm.probe())                        # the split rig has no cable to say
+        self.assertTrue(probe["passed"], probe["checks"])
+        for call in (lambda: self.lm.record("x", pid="p107"), self.lm.calibrate):
+            with self.assertRaises(PedalError) as ctx:
+                call()
+            self.assertEqual(str(ctx.exception), "measure the Hi-Z gain first")
+        with self.assertRaises(ValueError) as ctx:
+            self.lm.calibrate(solve="gain")
+        self.assertEqual(str(ctx.exception),
+                         "the split rig takes its playback gain from the Hi-Z channel: use solve offset")
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.listen("p107")
+        self.assertEqual(str(ctx.exception), "Listen needs the guitar in the pedal: switch the rig to one cable")
+        self.lm.set_rig(setup="swap")
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.hiz()
+        self.assertEqual(str(ctx.exception), "the Hi-Z gain is for the split rig: switch the rig to two channels")
+
+    def test_split_probe_checks_the_mute(self):
+        self.lm.set_rig(setup="split")
+        self.process = lambda x, patch: x * self.dial                # a pedal that ignores patch volume
+        probe = self.result(self.lm.probe())
+        self.assertAlmostEqual(probe["mute_db"], 0, delta=0.2)
+        self.assertEqual([(c["name"], c["passed"]) for c in probe["checks"] if c["name"] == "mute"], [("mute", False)])
+        self.assertFalse(probe["passed"])
+        self.assertIsNone(self.rig()["probed_at"])
+        self.process = self.gain(0.0)
+        probe = self.result(self.lm.probe())
+        self.assertTrue(probe["passed"], probe["checks"])
+        self.assertEqual([c["name"] for c in probe["checks"]], ["delay", "gain", "echo", "clipping", "mute"])
+        self.assertIsNone(probe["marker_db"])
+        self.assertLess(probe["mute_db"], -40)
+        self.assertIsNotNone(self.rig()["probed_at"])
+        self.assertEqual((self.vp.buffer.chain, self.vp.buffer.volume), ([], 100))   # the Empty patch at volume 100
+
+    def test_hiz_gain_sets_the_playback_gain(self):
+        self.hiz = lambda x: x * 2 * self.dial
+        self.lm.set_rig(setup="split")
+        self.lm.session["rig"].update(calibrated_at=1.0, loop_db=0.0, dial_at=1.0)
+        self.aux = "hiz"
+        job = self.lm.hiz()
+        self.wait_doing("playing")
+        self.assertEqual(self.vp.buffer.volume, 0)                  # the pedal channel stays silent
+        hiz = self.result(job)
+        self.assertTrue(hiz["passed"], hiz["checks"])
+        self.assertAlmostEqual(hiz["gain_db"], 6.02, delta=0.1)
+        self.assertAlmostEqual(hiz["delay_ms"], 79, delta=1)
+        self.assertEqual([c["name"] for c in hiz["checks"]], ["gain", "clipping", "snr"])
+        self.assertEqual({(c["kind"], c["passed"]) for c in hiz["checks"]}, {("hiz", True)})
+        rig = self.rig()
+        self.assertAlmostEqual(rig["hiz_gain_db"], 6.02, delta=0.1)
+        self.assertAlmostEqual(rig["playback_gain_db"], -6.02, delta=0.1)
+        self.assertIsNotNone(rig["hiz_at"])
+        self.assertEqual([rig[k] for k in ("calibrated_at", "loop_db", "dial_at")], [None] * 3)
+        self.assertEqual([c for c in rig["checks"] if c["kind"] == "hiz"], hiz["checks"])
+
+    def test_hiz_with_the_aux_in_the_pedal_fails(self):
+        self.hiz = lambda x: x * 2 * self.dial
+        self.lm.set_rig(setup="split")
+        done = self.finish(self.lm.hiz())                           # self.aux is "pedal"
+        self.assertEqual(done["error"], "nothing came back through the Hi-Z channel: plug the aux into the Hi-Z "
+                                        "channel, not the pedal")
+        self.assertIsNone(done["result"])
+        self.assertIsNone(self.rig()["hiz_at"])
+
+    def test_hiz_gain_differs_by_level_fails(self):
+        import numpy as np
+        self.split_first()
+        before = {k: self.rig()[k] for k in ("hiz_at", "hiz_gain_db", "playback_gain_db")}
+
+        def squashing(x):
+            """+6 dB, squashed 2:1 above -30 dBFS."""
+            y = np.asarray(x, "float64") * 2
+            level = 20 * np.log10(max(float(np.sqrt(np.mean(np.square(y)))), 1e-12))
+            return y * 10 ** (-(level + 30) / 2 / 20) if level > -30 else y
+        self.hiz, self.aux = squashing, "hiz"
+        hiz = self.result(self.lm.hiz())
+        self.assertFalse(hiz["passed"])
+        self.assertEqual([c["name"] for c in hiz["checks"] if not c["passed"]], ["gain"])
+        self.assertEqual({k: self.rig()[k] for k in before}, before)
+
+    def test_split_record_mutes_the_patch_and_logs_real_stomps(self):
+        import numpy as np
+        self.split_first()
+        self.speed = 1
+        self.guitar = np.concatenate([np.zeros(3 * RATE), lm_fixtures.synthetic_di(2.5) / 2])
+        job = self.lm.record("aygbmg-split", pid="p107", min_seconds=1, quiet_seconds=0.5)
+        self.wait_doing("waiting")
+        self.assertEqual(([c.name for c in self.vp.buffer.chain], self.vp.buffer.volume),
+                         (["Comp", "MS 1959", "AnalogCho"], 0))
+        self.wait_until(lambda: (self.loop.position() or 0) >= 0.5)
+        self.vp.press(3)                                            # AnalogCho on, before the kept audio starts
+        self.wait_doing("recording")
+        time.sleep(1.0)
+        at = self.loop.position() - self.lm.gate.started / RATE
+        self.vp.press(0)                                            # Comp on, mid-take
+        clip = self.result(job)
+        self.assertEqual((clip["setup"], clip["offset_db"]), ("split", 0.0))
+        self.assertEqual([(m["effect"], m["on"]) for m in clip["marks"]], [("AnalogCho", True), ("Comp", True)])
+        self.assertEqual(clip["marks"][0]["at_s"], 0.0)
+        self.assertAlmostEqual(clip["marks"][1]["at_s"], at, delta=0.5)
+        self.assertFalse([p for p in clip["problems"] if "scratch slot" in p], clip["problems"])
+        self.assertEqual(self.lm.patch("p107")["stomps"],
+                         [{"at_s": m["at_s"], "effect": m["effect"], "on": m["on"]} for m in clip["marks"]])
+        levels = [e for e in self.events if e["kind"] == "level"]
+        self.assertEqual([m["effect"] for m in levels[-1]["marks"]], ["AnalogCho", "Comp"])
+
+    def test_clip_from_the_other_rig_is_refused(self):
+        self.ready(pid="ref")
+        self.measure("ref")
+        self.assertIsNotNone(self.lm.state()["reference"])
+        self.split_first()
+        self.assertIsNone(self.lm.state()["reference"])
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.calibrate(clip="a")
+        self.assertEqual(str(ctx.exception), OTHER_RIG)
+        self.record("b", pid="ref")
+        self.result(self.lm.calibrate())
+        self.assertIsNotNone(self.rig()["calibrated_at"])
+        self.lm.set_patch("p107", clip="a")
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.measure("p107")
+        self.assertEqual(str(ctx.exception), OTHER_RIG)
+        self.lm.set_rig(setup="swap")
+        self.lm.set_rig(cable="aux")
+        self.assertAlmostEqual(self.rig()["playback_gain_db"], -6.02, delta=0.1)
+        with self.assertRaises(ValueError) as ctx:
+            self.lm.calibrate(clip="a", solve="offset")
+        self.assertEqual(str(ctx.exception),
+                         "calibrate with solve gain first: the playback gain is not solved on this rig")
+        self.assertEqual(self.result(self.lm.calibrate(clip="a"))["solve"], "gain")
+        self.assertAlmostEqual(self.rig()["playback_gain_db"], 0, delta=0.1)
+        self.assertIsNotNone(self.lm.state()["reference"])
+
+    def test_split_calibrate_solves_offset_and_stores_loop_db(self):
+        self.split_first()
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.calibrate()
+        self.assertEqual(str(ctx.exception), "record a DI on the split rig first: calibrate plays one")
+        self.record("b")
+        self.process = self.gain(40.0)
+        failed = self.result(self.lm.calibrate())
+        self.assertIn("clipping", [c["name"] for c in failed["checks"] if not c["passed"]])
+        self.assertIsNone(self.rig()["loop_db"])
+        self.process = self.gain(0.0)
+        calibration = self.result(self.lm.calibrate())
+        self.assertTrue(calibration["passed"], calibration["checks"])
+        self.assertEqual((calibration["solve"], calibration["marker_db"]), ("offset", None))
+        self.assertEqual([c["name"] for c in calibration["checks"]], ["level", "clipping", "response", "null"])
+        self.assertAlmostEqual(calibration["playback_gain_db"], -6.02, delta=0.1)
+        self.assertAlmostEqual(calibration["offset_db"], 6.02, delta=0.1)
+        rig = self.rig()
+        self.assertAlmostEqual(rig["loop_db"], 0, delta=0.1)
+        self.assertIsNotNone(rig["dial_at"])
+        self.assertEqual(self.steps("p107")["calibrate"], "done")
+        measure = self.measure()["measure"]
+        self.assertAlmostEqual(measure["metrics"]["vs_di"]["level_db"], 6.0, delta=0.2)
+
+    def test_dial_move_fails_the_dial_check(self):
+        self.split_first()
+        self.record("b")
+        self.assertTrue(self.result(self.lm.calibrate())["passed"])
+        self.dial = 10 ** (-3 / 20)
+        self.record("c", pid="p106")                                # the probe still stands
+        calibration = self.result(self.lm.calibrate(clip="c"))
+        self.assertEqual([(c["passed"], c["text"]) for c in calibration["checks"] if c["name"] == "dial"],
+                         [(False, "the monitor dial moved by -3.0 dB since the Hi-Z gain: put it back, or measure the "
+                                  "Hi-Z gain again and record the DIs again")])
+        self.assertEqual([self.rig()[k] for k in ("calibrated_at", "probed_at")], [None, None])
+        clips = self.clips()
+        self.assertIn(UNKNOWN_DIAL, clips["c"]["problems"])
+        self.assertNotIn(UNKNOWN_DIAL, clips["b"]["problems"])
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.record("d", pid="p106")
+        self.assertEqual(str(ctx.exception), "probe the loop first: the mute is not checked yet")
+        probe = self.result(self.lm.probe())
+        self.assertEqual([(c["name"], c["passed"]) for c in probe["checks"] if c["name"] == "dial"], [("dial", False)])
+        self.assertIsNone(self.rig()["probed_at"])
+        self.dial = 1.0
+        dial_at = self.rig()["dial_at"]
+        self.assertTrue(self.result(self.lm.probe())["passed"])
+        self.assertTrue(self.result(self.lm.calibrate(clip="b"))["passed"])
+        self.assertGreater(self.rig()["dial_at"], dial_at)
+        self.hiz, self.aux = (lambda x: x * 2.5 * self.dial), "hiz"   # the Hi-Z gain moves +1.9 dB
+        self.assertTrue(self.result(self.lm.hiz())["passed"])
+        clips = self.clips()
+        for name in ("b", "c"):
+            self.assertIn(UNKNOWN_DIAL, clips[name]["problems"])
+        self.assertEqual([self.rig()[k] for k in ("loop_db", "dial_at")], [None, None])
 
 
 if __name__ == "__main__":

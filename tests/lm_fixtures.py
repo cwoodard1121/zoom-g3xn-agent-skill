@@ -1,5 +1,5 @@
 """Shared pieces for the level match tests: a backup folder, a gig, synthetic DIs, the UTB pedal,
-a started pedal worker and a fake sounddevice module. numpy and the daemon load inside the
+a pedal sound for SimLoop, a started pedal worker and a fake sounddevice module. numpy and the daemon load inside the
 functions that need them, so a test file that imports this module still loads, and skips,
 without them."""
 import os
@@ -62,6 +62,20 @@ def synthetic_di(seconds):
     levels = rng.uniform(-40, -10, int(seconds * 10))
     x = np.concatenate([rng.uniform(-1, 1, RATE // 10) * np.sqrt(3) * 10 ** (level / 20) for level in levels])
     return x * min(1.0, 0.5 / np.max(np.abs(x)))
+
+
+def volume_gain(x, patch):
+    """The engine tests' pedal for SimLoop: patch volume sets the gain, 10 ** ((volume - 100) / 20), so
+    volume 106 reads +6 dB and volume 0 is silent. With Comp on it squashes 2:1 above -50 dBFS, on
+    each block SimLoop hands it. With AnalogCho on it doubles the level."""
+    import numpy as np
+    on = {c.name for c in patch.chain if c.enabled}
+    y = np.asarray(x, "float64") * 10 ** ((patch.volume - 100) / 20)
+    if "Comp" in on:
+        level = 20 * np.log10(max(float(np.sqrt(np.mean(np.square(y)))), 1e-12))
+        if level > -50:
+            y = y * 10 ** (-(level + 50) / 2 / 20)
+    return y * 2 if "AnalogCho" in on else y
 
 
 def started_worker(vp):

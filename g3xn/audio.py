@@ -28,6 +28,7 @@ NEEDS = "it needs numpy and sounddevice: pip install g3xn[levelmatch]"
 FULL_SCALE = 8388607    # a 24-bit sample at 1.0
 CLIP = 0.999            # a recorded sample at or over this is clipped
 HOT = 0.99              # the highest playback peak
+TOO_HOT = "the playback peaks at %.1f dBFS and clips: lower the playback gain"
 TRAIL_SECONDS = 1.0     # quiet kept after the last loud block of a take
 COMPRESSORS = ("Comp", "OptComp", "RackComp", "GrayComp", "LMT-76")
 
@@ -408,5 +409,5 @@ def _padded(signal, lead, tail):
     signal = np.asarray(signal, "float64")
     peak = float(np.max(np.abs(signal))) if len(signal) else 0.0
     if peak > HOT:
-        raise ValueError("the playback peaks at %.1f dBFS and clips: lower the playback gain" % (20 * np.log10(peak)))
+        raise ValueError(TOO_HOT % (20 * np.log10(peak)))
     return np.concatenate([np.zeros(int(lead * RATE)), signal, np.zeros(int(tail * RATE))]).astype("float32")
