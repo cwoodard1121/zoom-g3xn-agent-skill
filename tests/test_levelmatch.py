@@ -904,6 +904,20 @@ class EngineTest(unittest.TestCase):
         self.assertEqual((clip["setup"], clip["offset_db"], clip["song"]), ("split", 0.0, "Are You Gonna Be My Girl"))
         self.assertEqual(self.lm.patch("p107")["clip"], song["clip"])
 
+    def test_record_all_logs_a_stomp_pressed_in_the_lead_in(self):
+        self.split_first()
+        self.speed = 1
+        job = self.lm.record_all(seconds=1, lead_seconds=1.5, patches=["p107"])
+        self.wait_phase("p107", "lead")
+        self.wait_until(lambda: [c.name for c in self.vp.buffer.chain] == ["Comp", "MS 1959", "AnalogCho"])
+        time.sleep(0.2)                                             # the push and its read-back are done
+        self.vp.press(3)                                            # AnalogCho on, during the count-in
+        song = self.result(job)["songs"][0]
+        marks = self.clips()[song["clip"]]["marks"]
+        self.assertEqual([(m["effect"], m["on"]) for m in marks][:1], [("AnalogCho", True)], marks)
+        self.assertAlmostEqual(marks[0]["at_s"], 0.0, delta=0.3)
+        self.assertIn({"at_s": marks[0]["at_s"], "effect": "AnalogCho", "on": True}, self.lm.patch("p107")["stomps"])
+
     def test_record_all_refusals(self):
         for call in (self.lm.record_all_skip, self.lm.record_all_redo):
             with self.assertRaises(PedalError) as ctx:
