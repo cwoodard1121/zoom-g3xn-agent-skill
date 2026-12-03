@@ -142,6 +142,11 @@ function CommandBar({ onSwitch }: { onSwitch: () => void }) {
   const { linked, status, act, model, num } = usePedal();
   const [switching, setSwitching] = useState<string | null>(null); // the pedal being switched to
   const [toolsOpen, setToolsOpen] = useState(false); // phone width: the tools row under the bar
+  // When the pedal is let go, "Take it back" shows without a tap on the tools button.
+  const released = status?.connection === "released";
+  useEffect(() => {
+    if (released) setToolsOpen(true);
+  }, [released]);
   const bar = useRef<HTMLElement>(null);
 
   // The bar's height, so the sidebar and sticky panels sit just under it.

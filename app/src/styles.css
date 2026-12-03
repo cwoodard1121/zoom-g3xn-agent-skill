@@ -321,8 +321,8 @@
 }
 .slot:hover { background: var(--c-surface-hover); }
 .slot.is-empty { background: transparent; border-style: dashed; border-color: #2c3037; color: var(--c-text-faint); }
-.slot.is-picked { background: var(--c-surface-selected); border-color: var(--c-accent); } /* focus alone draws the outline */
 .slot.is-current { background: var(--c-surface-current); border-color: var(--c-accent-line); }
+.slot.is-picked { background: var(--c-surface-selected); border-color: var(--c-accent); } /* focus alone draws the outline */
 .slot .led { position: absolute; top: 9px; right: 9px; }
 .slot-number {
   font: 400 12px/1 var(--font-mono);
@@ -735,6 +735,7 @@
 .songmap-part.kind-intro, .songmap-part.kind-outro, .songmap-part.kind-part { --tint: var(--c-idle); }
 .songmap-part:hover { background: color-mix(in srgb, var(--tint) 30%, transparent); color: var(--c-text-strong); }
 .songmap-part.past { color: var(--c-text-faint); background: color-mix(in srgb, var(--tint) 8%, transparent); }
+.songmap-part.past:hover { background: color-mix(in srgb, var(--tint) 30%, transparent); color: var(--c-text-strong); }
 .songmap-part.here {
   background: color-mix(in srgb, var(--tint) 34%, transparent); color: var(--c-text-strong);
   border-top-color: var(--tint);
