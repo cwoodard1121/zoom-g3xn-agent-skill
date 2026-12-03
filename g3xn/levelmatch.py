@@ -62,6 +62,12 @@ OUT_OF_VOLUME = ("patch volume is at 120 and it is still %.1f LU quiet: lower th
 RATE = audio.RATE
 DI_NAME = "LM DI"           # the patch a DI records through, and the Empty patch the split rig plays through
 MARKER = "Gt GEQ 7"         # the dummy stomp at chain position 1: every band at 0 dB, VOL 80, stored off
+DI_VIA_HIZ = os.environ.get("G3XN_LM_DI_VIA_HIZ") == "1"   # Cameron's wiring: swap setup, but the DI goes
+                                                            # through its own Hi-Z channel, which the pedal
+                                                            # channel's monitor dial (the offset) never touches
+PEAK_CUT_SHARE = 0.0001     # playback cuts at most this share of samples at full scale (Les Paul, 2026-12-03:
+                            # 125 of 3 million samples over, 0.003 dB of loudness)
+EXTRA_MARKERS = ("ParaEQ", "ParaEQ")   # the second and third footswitch: Gain 24 = 0 dB, VOL 80, stored off
 LEAD, TAIL = 0.3, 1.0       # seconds of silence before and after a played excerpt
 CHIRP_LEVELS = (-46, -40, -34, -28, -22, -16)   # the probe's chirp peaks, dBFS
 CHIRP_TOP_DB = -12.0        # the probe stops raising the level once a return peaks over this
@@ -666,7 +672,7 @@ class LevelMatch:
             else:
                 patch = self._di_patch()
             song = song or (p["song"] if p else "")
-            setup, offset_db = rig["setup"], 0.0 if split else rig["offset_db"]
+            setup, offset_db = rig["setup"], 0.0 if split or DI_VIA_HIZ else rig["offset_db"]
         gate = audio.TakeGate(min_seconds=min_seconds, quiet_seconds=quiet_seconds, max_seconds=max_seconds)
         return self._start("record", pid, "di", self._loop(),
                            lambda job, loop: self._record(job, loop, gate, clip, pid, patch,
@@ -887,7 +893,7 @@ class LevelMatch:
                 for other in self._clips():
                     if other["setup"] == "swap":
                         self._update_clip(other["name"], offset_db=_r2(other["offset_db"] - clip["offset_db"]))
-            if solve == "offset" and not split and abs(offset - live["offset_db"]) > SAME_DB:
+            if solve == "offset" and not split and not DI_VIA_HIZ and abs(offset - live["offset_db"]) > SAME_DB:
                 previous = live["calibrated_at"]
                 self._flag("swap", lambda at: at > previous)
             live.update(playback_gain_db=gain, offset_db=offset, delay_ms=result["delay_ms"],
@@ -1179,9 +1185,13 @@ class LevelMatch:
         self._pedal("level match: the marker %s" % ("on" if on else "off"), switch)
 
     def _di_patch(self):
-        """The swap rig's DI patch: an Empty patch named LM DI with the marker at chain position 1, off."""
+        """The swap rig's DI patch: an Empty patch named LM DI with the marker at chain position 1, then
+        two flat ParaEQs, all off. The three sit on the three footswitches, so a song with three stomps
+        logs each one apart: marker k stands for the patch's stomp effect k."""
         patch = Patch.blank(DI_NAME, self.model)
         patch.add(MARKER, enabled=False)
+        for name in EXTRA_MARKERS:
+            patch.add(name, enabled=False)
         return patch
 
     def _empty(self, volume):
@@ -1627,8 +1637,14 @@ def _status(p, steps):
 
 
 def _swap_stomps(marks, effects):
-    """A swap clip's marks as stomps: each mark switches every stomp effect at its time."""
-    return [{"at_s": m["at_s"], "effect": effect, "on": m["on"]} for m in marks for effect in effects]
+    """A swap clip's marks as stomps. A mark from footswitch k switches stomp effect k (none when the
+    patch names fewer). A mark from before the three markers switches every stomp effect."""
+    out = []
+    for m in marks:
+        k = m.get("marker")
+        for effect in (effects if k is None else effects[k:k + 1]):
+            out.append({"at_s": m["at_s"], "effect": effect, "on": m["on"]})
+    return out
 
 
 def _stomp(chain, s):
@@ -1741,7 +1757,11 @@ def _gained(x, gain_db):
     y = np.asarray(x, "float64") * 10 ** (gain_db / 20)
     peak = float(np.max(np.abs(y))) if len(y) else 0.0
     if peak > audio.HOT:
-        raise ValueError(audio.TOO_HOT % (20 * np.log10(peak)))
+        over = int(np.count_nonzero(np.abs(y) > audio.HOT))
+        if over > PEAK_CUT_SHARE * len(y):      # more than a few pick attacks: the level is wrong
+            raise ValueError(audio.TOO_HOT % (20 * np.log10(peak)))
+        y = np.clip(y, -audio.HOT, audio.HOT)   # a hot humbucker's rare pick attacks: cut at HOT,
+                                                # which moves the loudness by thousandths of a dB
     return y
 
 
@@ -1842,7 +1862,8 @@ class _Marks:
 
     def __init__(self, patch, scratch, split):
         self.scratch, self.split = scratch, split
-        self.names = {c.position: c.name for c in patch.chain} if split else {0: MARKER}
+        self.names = {c.position: c.name for c in patch.chain}     # swap: the DI patch's markers
+        self.index = {at: k for k, at in enumerate(sorted(self.names))}
         self.on = {at: patch.slots[at].enabled for at in self.names}
         self.marks = []                         # (stream sample, chain position, on)
         self.cut = None                         # (stream sample, "left" or "changed")
@@ -1883,7 +1904,7 @@ class _Marks:
             offset = 0 if started is None else max(0, sample - started)
             if length is None or offset <= length:
                 out.append(dict({"at_s": _r2(offset / RATE), "on": on}, **({"effect": self.names[at]} if self.split
-                                                                            else {})))
+                                                                            else {"marker": self.index[at]})))
         return out
 
     def _switch(self, at, on, now):
