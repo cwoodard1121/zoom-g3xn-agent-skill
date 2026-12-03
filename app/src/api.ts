@@ -293,6 +293,336 @@ export type TalkEvent = {
   ago?: number; // seconds since the words started being said (heard words)
 } & Partial<TalkInfo>;
 
+/* Level match (/api/levelmatch): every song as loud as the UTB strum. Numbers in dB have 2
+   decimals; times are seconds since 1970. */
+
+export type LmSetup = "swap" | "split";
+export type LmCable = "guitar" | "aux" | "split"; // "split" only as the reply on the split rig
+export type LmSource = "app" | "claude";
+export type LmStepKey = "di" | "calibrate" | "baseline" | "propose" | "versions" | "approve" | "save";
+export type LmStepStatus = "todo" | "doing" | "done" | "skipped";
+export type LmPatchStatus = "todo" | "working" | "approved" | "saved" | "removed";
+export type LmJobKind = "probe" | "hiz" | "tone" | "calibrate" | "record" | "measure" | "listen" | "record_all";
+export type LmNoteKind = "proposal" | "finding" | "question" | "note";
+export type LmDecisionKind = "approve" | "deny" | "remove" | "note";
+
+// name: probe "delay" | "gain" | "echo" | "clipping" | "marker" | "mute" | "dial";
+//       calibrate "level" | "clipping" | "response" | "null" | "marker" | "dial"; hiz "gain" | "clipping" | "snr"
+export interface LmCheck { kind: "probe" | "calibrate" | "hiz"; name: string; passed: boolean; text: string }
+
+export interface LmRig {
+  setup: LmSetup; // kept in session.json, unlike the cable
+  output: string; // part of a WASAPI output name: "BenQ"
+  input: string; // part of a WASAPI input name: "Rocksmith"
+  playback_gain_db: number; // added to the DI before it goes out; split: from the Hi-Z gain or a gain solve, never by hand
+  offset_db: number; // added to every level the recorder reads; split: Hi-Z channel gain over pedal channel gain
+  delay_ms: number | null; // round trip, from the last calibrate
+  baseline_slope: number | null; // the DI patch's squash slope; split: the Empty patch's
+  calibrated_at: number | null; // swap: an offset solve needs it; cleared by a failed dial check
+  probed_at: number | null; // set only by a probe whose checks all passed; cleared by a failed dial check
+  hiz_gain_db: number | null; // split: the Hi-Z channel's return against the sent signal
+  hiz_at: number | null; // set only by a Hi-Z gain whose checks all passed
+  gain_at: number | null; // split: the last passing calibrate with solve gain; it sets the playback level as hiz_at does
+  loop_db: number | null; // split: the pedal channel's loop gain, from the first passing calibrate after a Hi-Z gain
+  dial_at: number | null; // split: the last passed dial check, or the calibrate that stored loop_db
+  checks: LmCheck[]; // from the last probe, the last calibrate and the last Hi-Z gain
+}
+
+/** A footswitch change in a DI clip. `effect`: split clips only. */
+export interface LmMark { at_s: number; on: boolean; effect?: string }
+
+export interface LmClip {
+  name: string;
+  setup: LmSetup; // the rig's setup when recorded
+  seconds: number;
+  peak_db: number; // raw dBFS, no offset
+  loudness_lufs: number; // raw, no offset
+  noise_db: number; // 10th percentile of the 50 ms block RMS over the kept take, raw dBFS
+  song: string;
+  marks: LmMark[];
+  recorded_at: number;
+  offset_db: number | null; // swap: rig.offset_db when recorded; split: 0; null reads as 0
+  clipped: number; // raw samples at or over 0.999
+  problems: string[];
+}
+
+/** A real effect switch that a measure replays. `landed_s`: clip seconds, null when skipped. */
+export interface LmStomp { at_s: number; effect: string; on: boolean; landed_s?: number | null }
+
+export interface LmLevels {
+  loudness_lufs: number; // DI scale: offset_db included
+  vu_db: number; // DI scale
+  vu_top_db: number; // DI scale
+  peak_db: number; // DI scale
+  peak_raw_db: number; // dBFS, no offset
+  crest_db: number;
+  clipped: number;
+  offset_db: number;
+}
+
+export interface LmSquash {
+  slope: number;
+  vs_empty: number; // baseline_slope / slope; 1 / slope with no baseline
+  in_spread_db: number;
+  out_spread_db: number;
+  gain_soft_db: number; // level change on soft playing (20th percentile)
+  gain_loud_db: number; // level change on loud playing (90th percentile)
+}
+
+export interface LmBand { hz: number; db: number }
+
+export interface LmMetrics extends LmLevels {
+  vs_di: { level_db: number; loudness_lu: number };
+  vs_reference_lu: number | null; // worked out on read, never stored
+  squash: LmSquash | null;
+  delay_ms: number;
+  drift_ms: number;
+  null_db: number;
+  eq_vs_di: LmBand[]; // 63, 125, 250, 500, 1000, 2000, 4000, 8000 Hz
+}
+
+export interface LmDelta {
+  loudness_lu: number;
+  vu_db: number;
+  peak_db: number;
+  crest_db: number;
+  squash_vs_empty: number | null;
+}
+
+export interface LmMeasure {
+  clip: string;
+  start_s: number;
+  seconds: number;
+  measured_at: number;
+  take: string; // absolute path of the take WAV
+  metrics: LmMetrics;
+  // vs_reference worked out on read; vs_previous null when the version before used a clip of the other setup
+  deltas: { vs_previous: LmDelta | null; vs_reference: LmDelta | null };
+  stomps: LmStomp[]; // as replayed, with landed_s
+  spectrum: number[]; // 61 dB values, shape only
+  plots: { wave: string; eq: string }; // absolute PNG paths
+  problems: string[];
+}
+
+export interface LmVersion {
+  n: number; // 1 = as backed up
+  label: string; // "v1 as backed up", "v3"
+  tone: Tone; // for display; the .zptc holds the truth
+  changed: string[];
+  why: string;
+  source: LmSource;
+  made_at: number;
+  measure: LmMeasure | null;
+}
+
+export interface LmListen {
+  n: number;
+  version: number;
+  seconds: number;
+  measured_at: number;
+  take: string;
+  levels: LmLevels;
+  vs_reference_lu: number | null; // worked out on read
+  spectrum: number[];
+  problems: string[];
+}
+
+export interface LmNote { at: number; kind: LmNoteKind; text: string; version: number | null; source: LmSource }
+
+export interface LmDecision { at: number; decision: LmDecisionKind; version: number | null; text: string; source: LmSource }
+
+export interface LmStep { key: LmStepKey; label: string; status: LmStepStatus }
+
+export interface LmPatchSummary {
+  id: string; // "ref" for UTB, else "p" plus the backup slot: "p107"
+  name: string;
+  song: string;
+  artist: string;
+  from_slot: number; // the backup slot; 1 for ref (the pedal slot)
+  origin: "backup" | "pedal";
+  status: LmPatchStatus;
+  steps: LmStep[];
+  version_count: number;
+  approved: number | null;
+  target_slot: number | null;
+  saved_slot: number | null;
+  saved_version: number | null;
+  loudness_gap_lu: number | null; // the newest measured version against the reference, worked out on read
+}
+
+export interface LmPatch extends LmPatchSummary {
+  clip: string | null;
+  start_s: number;
+  seconds: number; // 0 = to the end of the clip
+  stomp_effects: string[];
+  stomps: LmStomp[];
+  versions: LmVersion[];
+  listens: LmListen[];
+  notes: LmNote[];
+  decisions: LmDecision[];
+}
+
+export interface LmJob {
+  id: number;
+  kind: LmJobKind;
+  patch: string | null;
+  doing: string; // "playing v3 through the pedal"
+  progress: number | null; // 0..1, null when unknown (waiting for sound)
+  started_at: number;
+}
+
+/** A song in Record all, as asked for and as recorded. */
+export interface LmRecordAllSong {
+  pid: string;
+  song: string;
+  artist: string;
+  clip: string | null; // the DI kept, null when skipped or when nothing was kept
+  peak_db: number | null; // raw dBFS of the take
+  too_hot: boolean | null; // the take peaked over -1 dBFS
+  seconds: number | null;
+  skipped: boolean;
+  problems: string[];
+}
+
+/** The result of a Record all job. A stopped job ends with error null and stopped true. */
+export interface LmRecordAll {
+  songs: LmRecordAllSong[];
+  total: number;
+  recorded: number;
+  skipped: number;
+  too_hot: number;
+  stopped: boolean;
+}
+
+/** A Record all job: LmJob with the song it is on, flat. */
+export interface LmRecordAllJob extends LmJob {
+  kind: "record_all";
+  pid: string;
+  song: string;
+  artist: string;
+  index: number; // 0-based
+  total: number;
+  phase: "lead" | "recording";
+  seconds_left: number; // holds still until the first note
+  next: { pid: string; song: string; artist: string } | null;
+  peak_db: number | null; // of the take before; null before the first and after a skip
+  too_hot: boolean | null;
+  takes: LmRecordAllSong[]; // finished songs; the last one shows only in the result
+}
+
+export const isRecordAll = (job: LmJob | null | undefined): job is LmRecordAllJob => job?.kind === "record_all";
+
+export interface LmDone { job: LmJob; result: unknown; error: string | null; notice?: string }
+
+export interface LmReference {
+  patch: "ref";
+  version: number;
+  clip: string;
+  loudness_lufs: number;
+  vu_db: number;
+  measured_at: number;
+}
+
+export interface LevelMatch {
+  installed: boolean; // numpy and sounddevice both import; independent of sim, model or rig
+  available: boolean;
+  problem: string; // why not, when available is false
+  folder: string;
+  cable: LmCable | null; // always "split" on the split rig
+  rig: LmRig;
+  job: LmJob | null;
+  last: LmDone | null;
+  // skipped: gig songs whose backup slot is Empty or missing
+  source: { backup: string; gig: string | null; gig_name: string | null; skipped: string[] } | null;
+  reference: LmReference | null; // null while its clip's setup differs from rig.setup
+  current: string | null;
+  next_slot: number | null;
+  clips: LmClip[];
+  queue: LmPatchSummary[];
+}
+
+export interface LmProbe {
+  delay_ms: number | null;
+  noise_db: number;
+  hum: LmBand[]; // the 5 loudest tones under 2 kHz
+  levels: { sent_db: number; back_db: number; gain_db: number; snr_db: number; echo_db: number; clipped: number }[];
+  marker_db: number | null; // marker on against marker off; null when no level passed, and on the split rig
+  mute_db: number | null; // split: patch volume 0 against patch volume 100; null when no level passed, and on the swap rig
+  checks: LmCheck[];
+  passed: boolean;
+}
+
+export interface LmHiz {
+  delay_ms: number; // the round trip through the Hi-Z channel (no pedal in it)
+  gain_db: number; // the median gain over the levels that came back
+  levels: LmProbe["levels"];
+  checks: LmCheck[]; // kind "hiz"
+  passed: boolean;
+}
+
+export interface LmTone {
+  sent_db: number; // the 440 Hz tone's peak as sent: -20 dBFS
+  back_db: number; // the 440 Hz sine's peak in the return's steady part, dBFS
+  gain_db: number; // back_db - sent_db
+  noise_db: number; // the RMS of 3 s of silence, dBFS
+  hum_db: number; // the 60 Hz hum in that silence, dBFS as the RMS of a sine
+  clipped: number;
+  verdict: string; // which half of the loop is broken, or that it works
+  passed: boolean; // the loop works
+}
+
+export interface LmCalibration {
+  clip: string;
+  solve: "gain" | "offset"; // "gain" until the rig's playback gain is solved
+  playback_gain_db: number;
+  offset_db: number;
+  delay_ms: number;
+  baseline_slope: number | null;
+  null_db: number;
+  marker_db: number | null; // null on the split rig
+  response: { hz: number; db: number; coherence: number }[];
+  checks: LmCheck[];
+  passed: boolean;
+  take: string;
+  plots: { eq: string };
+}
+
+export interface LmEnvelope { min: number[]; max: number[]; rms: number[] } // linear, -1..1, 4 decimals
+
+export interface LmWave {
+  start_s: number;
+  seconds: number;
+  columns: number;
+  di: LmEnvelope | null;
+  take: LmEnvelope | null;
+  marks: LmMark[]; // relative to start_s
+  stomps: LmStomp[]; // relative to start_s
+}
+
+export interface LmSpectrum { hz: number[]; curves: { label: string; version: number | null; db: number[] }[] }
+
+export type LmChange = { effect: string | number; knob?: string; value?: number; on?: boolean };
+export type LmDevices = { outputs: string[]; inputs: string[]; problem: string };
+export type LmSaved = { saved: string; slot: number; kept?: string; patch: LmPatch };
+export type LmJobState = { job: LmJob | null; last: LmDone | null };
+export type LmRigRequest = { setup?: LmSetup; output?: string; input?: string; playback_gain_db?: number; cable?: "guitar" | "aux" };
+export type LmQueueRequest = { backup: string; gig?: string | null; reference_from?: number | null; first_own_slot?: number; replace?: boolean };
+export type LmPatchRequest = { song?: string; clip?: string | null; start_s?: number; seconds?: number; stomp_effects?: string[];
+  stomps?: LmStomp[]; target_slot?: number | null; current?: boolean };
+export type LmCalibrateRequest = { clip?: string; start_s?: number; seconds?: number; solve?: "gain" | "offset" };
+export type LmRecordRequest = { clip: string; song?: string; patch?: string; replace?: boolean; min_seconds?: number;
+  quiet_seconds?: number; max_seconds?: number };
+export type LmMeasureRequest = { version?: number; from_version?: number; changes?: LmChange[]; volume?: number; tone?: Tone;
+  why?: string; start_s?: number; seconds?: number };
+export type LmListenRequest = { version?: number; seconds?: number; quiet_seconds?: number };
+export type LmRecordAllRequest = { seconds?: number; lead_seconds?: number; only_missing?: boolean; patches?: string[] | null };
+
+export type LevelMatchEvent =
+  | { type: "levelmatch"; kind: "job"; job: LmJob | null }
+  | { type: "levelmatch"; kind: "level"; db: number; peak_db: number; recording: boolean; seconds: number; marks: LmMark[] } // raw dBFS, last 250 ms
+  | { type: "levelmatch"; kind: "changed"; patch: string | null }
+  | ({ type: "levelmatch"; kind: "done" } & LmDone);
+
 export type PedalEvent =
   | ({ type: "status" } & Status)
   | { type: "patches"; patches: PatchName[] }
@@ -308,6 +638,7 @@ export type PedalEvent =
   | { type: "gigs"; gigs: GigSummary[]; active: string | null }
   | ChatEvent
   | TalkEvent
+  | LevelMatchEvent
   | { type: "footswitch" | "remote" | "midi" | "lock" };
 
 export interface TweakChange {
@@ -419,6 +750,52 @@ export const api = {
   /** Songs changed on the pedal since the gig was loaded; and the panic button, putting them back. */
   checkGig: (id: string) => call<{ changed: GigChange[] }>("POST", `/api/setlists/${id}/check`),
   restoreGig: (id: string) => call<{ restored: GigChange[]; backup: string | null }>("POST", `/api/setlists/${id}/restore`),
+  /** Level match. Never fails on a daemon that has it: `available` and `problem` say why not. */
+  levelMatch: () => call<LevelMatch>("GET", "/api/levelmatch"),
+  lmDevices: () => call<LmDevices>("GET", "/api/levelmatch/devices"),
+  lmRig: (req: LmRigRequest) => call<LevelMatch>("PUT", "/api/levelmatch/rig", req),
+  lmQueue: (req: LmQueueRequest) => call<LevelMatch>("POST", "/api/levelmatch/queue", req),
+  lmDecisions: (since = 0, patch = "") =>
+    call<{ now: number; decisions: (LmDecision & { patch: string; name: string; song: string })[] }>(
+      "GET", `/api/levelmatch/decisions?${new URLSearchParams({ since: String(since), patch })}`),
+  lmPatch: (id: string) => call<LmPatch>("GET", `/api/levelmatch/patches/${encodeURIComponent(id)}`),
+  lmSetPatch: (id: string, req: LmPatchRequest) => call<LmPatch>("PUT", `/api/levelmatch/patches/${encodeURIComponent(id)}`, req),
+  lmProbe: () => call<LmJob>("POST", "/api/levelmatch/probe", {}),
+  lmHiz: () => call<LmJob>("POST", "/api/levelmatch/hiz", {}),
+  lmTone: () => call<LmJob>("POST", "/api/levelmatch/tone", {}),
+  lmCalibrate: (req: LmCalibrateRequest = {}) => call<LmJob>("POST", "/api/levelmatch/calibrate", req),
+  lmRecord: (req: LmRecordRequest) => call<LmJob>("POST", "/api/levelmatch/record", req),
+  lmRecordAll: (req: LmRecordAllRequest = {}) => call<LmRecordAllJob>("POST", "/api/levelmatch/record_all", req),
+  lmRecordAllSkip: () => call<{ job: LmRecordAllJob }>("POST", "/api/levelmatch/record_all/skip", {}),
+  lmRecordAllRedo: () => call<{ job: LmRecordAllJob }>("POST", "/api/levelmatch/record_all/redo", {}),
+  lmMeasure: (id: string, req: LmMeasureRequest = {}) => call<LmJob>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/measure`, req),
+  lmListen: (id: string, req: LmListenRequest = {}) => call<LmJob>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/listen`, req),
+  lmNote: (id: string, req: { text: string; kind?: LmNoteKind; version?: number | null }) =>
+    call<LmNote>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/notes`, req),
+  lmDecide: (id: string, req: { decision: LmDecisionKind; version?: number | null; text?: string }) =>
+    call<LmPatch>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/decision`, req),
+  lmSave: (id: string, req: { slot?: number; replace?: boolean } = {}) =>
+    call<LmSaved>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/save`, req),
+  /** Write an Empty patch over the scratch slot after a job found a leftover there. The old patch is kept in a file. */
+  lmClearScratch: () => call<{ cleared: number; kept?: string }>("POST", "/api/levelmatch/scratch/clear", {}),
+  lmJob: () => call<LmJobState>("GET", "/api/levelmatch/job"),
+  /** End the running job. `keep`: a recording ends and is kept; any other job ends with "stopped". */
+  lmStop: (keep = true) => call<{ job: LmJob | null }>("POST", "/api/levelmatch/job/stop", { keep }),
+  lmWave: (id: string, q: { version?: number; listen?: number; columns: number }) =>
+    call<LmWave>("GET", `/api/levelmatch/patches/${encodeURIComponent(id)}/wave?${new URLSearchParams(
+      Object.entries(q).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]))}`),
+  lmSpectrum: (id: string, versions?: number[]) =>
+    call<LmSpectrum>("GET", `/api/levelmatch/patches/${encodeURIComponent(id)}/spectrum${versions?.length ? `?versions=${versions.join(",")}` : ""}`),
+  /** Version n's take through the pedal, as WAV for an <audio> element. `at` (the measure's measured_at)
+   * gives a new take a new URL, because a measure again writes over the same file. */
+  lmTakeUrl: (id: string, n: number, at: number) =>
+    `/api/levelmatch/patches/${encodeURIComponent(id)}/versions/${n}/take?at=${Math.round(at * 1000)}`,
+  /** Listen n's take, as WAV for an <audio> element. */
+  lmListenUrl: (id: string, n: number, at: number) =>
+    `/api/levelmatch/patches/${encodeURIComponent(id)}/listens/${n}/take?at=${Math.round(at * 1000)}`,
+  /** The patch's whole DI clip, as WAV for an <audio> element. The clip's name and recorded_at give a new DI a new URL. */
+  lmDiUrl: (id: string, clip: LmClip) =>
+    `/api/levelmatch/patches/${encodeURIComponent(id)}/di?${new URLSearchParams({ clip: clip.name, at: String(Math.round(clip.recorded_at * 1000)) })}`,
 };
 
 let allEffects: Promise<EffectSummary[]> | null = null;

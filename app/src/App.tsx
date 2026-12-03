@@ -7,6 +7,7 @@ import { PairGate, PhoneButton } from "./components/Phone";
 import { TalkSheet } from "./components/Talk";
 import { PedalProvider, usePedal } from "./pedal";
 import { Gigs } from "./views/Gigs";
+import { LevelMatch } from "./views/LevelMatch";
 import { Library } from "./views/Library";
 import { Stage } from "./views/Stage";
 import { ToneView } from "./views/ToneView";
@@ -18,6 +19,7 @@ const VIEWS = [
   { id: "gigs", label: "Gigs" },
   { id: "stage", label: "Stage" },
   { id: "tuner", label: "Tuner" },
+  { id: "levels", label: "Levels" },
 ] as const;
 type View = (typeof VIEWS)[number]["id"];
 
@@ -33,11 +35,12 @@ export function App() {
 
 function Shell() {
   const [view, setView] = useHashView();
+  const { lmInstalled } = usePedal();
   return (
     <div className={`shell view-${view}`}>
       <StatusBar />
       <nav className="rail" aria-label="Views">
-        {VIEWS.map((v) => (
+        {VIEWS.filter((v) => v.id !== "levels" || lmInstalled).map((v) => (
           <a key={v.id} href={`#${v.id}`} className="rail-link" aria-current={view === v.id ? "page" : undefined}>
             <span className="rail-led" aria-hidden="true" />
             {v.label}
@@ -50,6 +53,7 @@ function Shell() {
         {view === "gigs" && <Gigs onStage={() => setView("stage")} />}
         {view === "stage" && <Stage />}
         {view === "tuner" && <Tuner />}
+        {view === "levels" && <LevelMatch />}
       </main>
       {view !== "stage" && <ClaudeStrip />}
       <TalkSheet />
@@ -61,7 +65,8 @@ function Shell() {
 
 function useHashView(): [View, (v: View) => void] {
   const read = () => {
-    const id = location.hash.slice(1);
+    // "#levels/record-all" is a page inside Levels: the view is the part before the slash.
+    const id = location.hash.slice(1).split("/")[0];
     return (VIEWS.some((v) => v.id === id) ? id : "tone") as View;
   };
   const [view, setView] = useState<View>(read);

@@ -17,6 +17,9 @@ Clients get live events from the WebSocket at /api/events:
     {"type": "live", "tone": {...}}              the tone playing now changed
     {"type": "history", "position": 4, "entries": [...]}   the time machine (see history.py)
     {"type": "tuner", "note": "E", "meter": -1}  while the tuner is on
+    {"type": "levelmatch", "kind": "job", ...}   level match: its job (and on connect), "level" while it
+                                                 records, "changed" (a patch, or null) and "done" (with
+                                                 `notice`, one line for a phone or desktop notification)
 
 The daemon writes ~/.g3xn/daemon.json while it runs, so g3xn-mcp sends its
 tool calls here instead of opening the port itself.
@@ -41,7 +44,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import protocol as P
-from . import service
+from . import audio, service
 from . import gig as gig_files
 from .gig import GigLibrary, shown as shown_gig
 from .gigsync import GigSync, SyncError
@@ -52,6 +55,8 @@ from . import tracks as track_files
 from .tracks import Tracks
 from .guitars import FILE as GUITARS_FILE, Guitars
 from .history import History
+from .levelmatch import BUSY as LM_BUSY, LevelMatch, NoAudio
+from .notify import Notifier
 from .patch import Patch
 from .lyrics import LyricsError
 from . import lyrics as lyric_search
@@ -102,6 +107,8 @@ class PedalWorker(threading.Thread):
         self._next_watch = 0.0
         self._live_dirty = None
         self._loaded = None                 # the edit buffer last time it was looked at (see _poll_current)
+        self.watchers = []                  # fn(pedal, events) on every idle pass (level match's stomp watcher)
+        self._watchers_lock = threading.Lock()
 
     # --- called from the web server ---
 
@@ -111,6 +118,19 @@ class PedalWorker(threading.Thread):
         future = concurrent.futures.Future()
         self.jobs.put((label, fn, touches, future))
         return future
+
+    def watch(self, fn):
+        """Call fn(pedal, events) on every idle pass between jobs (about every 50 ms), first thing after
+        the pedal's events are read. fn runs on the worker thread, so it may talk to the pedal. A
+        PedalError from it counts as the pedal's; any other error drops that watcher."""
+        with self._watchers_lock:
+            self.watchers.append(fn)
+
+    def unwatch(self, fn):
+        """Stop calling fn. A watcher that is not there is fine."""
+        with self._watchers_lock:
+            if fn in self.watchers:
+                self.watchers.remove(fn)
 
     def snapshot(self):
         return dict(self.extra, type="status", connection=self.connection, problem=self.problem, doing=self.doing,
@@ -209,7 +229,9 @@ class PedalWorker(threading.Thread):
     def _watch(self):
         """Between jobs: pass on what the pedal says, and check it's still there."""
         try:
-            for ev in self.pedal.events():
+            events = self.pedal.events()
+            self._tell_watchers(events)
+            for ev in events:
                 if ev["type"] == "tuner":
                     self.emit(ev)
                 elif ev["type"] == "patch":
@@ -226,6 +248,17 @@ class PedalWorker(threading.Thread):
                 self._poll_current()
         except PedalError:
             self._check_still_there()
+
+    def _tell_watchers(self, events):
+        with self._watchers_lock:
+            watchers = list(self.watchers)
+        for fn in watchers:
+            try:
+                fn(self.pedal, events)
+            except PedalError:
+                raise
+            except Exception:
+                self.unwatch(fn)
 
     def _poll_current(self):
         self._set_current(self.pedal.current())
@@ -420,9 +453,101 @@ class TalkRequest(BaseModel):
     wake: bool | None = None      # hands free: listen all the time for "Hey Claude"
 
 
+# Level match. setup and cable are plain strings, so a bad one reaches the engine and answers 400.
+
+class LmRigRequest(BaseModel):
+    setup: str | None = None              # "swap" (One cable) or "split" (Two channels); Cameron's only
+    output: str | None = None             # part of a WASAPI output's name: "BenQ"
+    input: str | None = None              # part of a WASAPI input's name: "Rocksmith"
+    playback_gain_db: float | None = None  # the swap rig's only
+    cable: str | None = None              # "guitar" or "aux"; Cameron's only
+
+
+class LmQueueRequest(BaseModel):
+    backup: str                           # a backup's name, or an absolute path
+    gig: str | None = None                # a saved gig's id
+    reference_from: int | None = 94       # the backup slot UTB came from, left out of the queue
+    first_own_slot: int = 76
+    replace: bool = False
+
+
+class LmPatchRequest(BaseModel):
+    song: str | None = None
+    clip: str | None = None               # null: no DI
+    start_s: float | None = None
+    seconds: float | None = None          # 0 = to the end of the clip
+    stomp_effects: list[str] | None = None
+    stomps: list[dict] | None = None      # [{"at_s", "effect", "on"}]
+    target_slot: int | None = None        # null: none
+    current: bool | None = None           # true: the patch the screen shows
+
+
+class LmCalibrateRequest(BaseModel):
+    clip: str | None = None
+    start_s: float = 5.0
+    seconds: float = 15.0
+    solve: str | None = None              # "gain" or "offset"
+
+
+class LmRecordRequest(BaseModel):
+    clip: str
+    song: str = ""
+    patch: str | None = None
+    replace: bool = False
+    min_seconds: float = 20
+    quiet_seconds: float = 10
+    max_seconds: float = 240
+
+
+class LmRecordAllRequest(BaseModel):
+    seconds: float = 30                   # each take, from the first note
+    lead_seconds: float = 4               # the count-in before each take
+    only_missing: bool = True             # leave out the songs that have a DI
+    patches: list[str] | None = None      # these patches in this order (default: the queue)
+
+
+class LmMeasureRequest(BaseModel):
+    version: int | None = None
+    from_version: int | None = None
+    changes: list[dict] | None = None     # as /api/tweak's
+    volume: int | None = None
+    tone: dict | None = None
+    why: str = ""
+    start_s: float | None = None
+    seconds: float | None = None
+
+
+class LmListenRequest(BaseModel):
+    version: int | None = None
+    seconds: float = 60
+    quiet_seconds: float = 5
+
+
+class LmNoteRequest(BaseModel):
+    text: str
+    kind: str = "note"                    # proposal, finding, question or note
+    version: int | None = None
+
+
+class LmDecisionRequest(BaseModel):
+    decision: str                         # approve, deny, remove or note
+    version: int | None = None
+    text: str = ""
+
+
+class LmSaveRequest(BaseModel):
+    slot: int | None = None
+    replace: bool = False
+
+
+class LmStopRequest(BaseModel):
+    keep: bool = True                     # a recording ends and is kept
+
+
 def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, gigs_folder=None,
                remote=None, remote_on=False, footswitches=None, chat=None, talk=None, backups_folder=None,
-               tracks_folder=None, guitars_file=None, model=None, switch=None, keep_chat=False, gig_sync=None):
+               tracks_folder=None, guitars_file=None, model=None, switch=None, keep_chat=False, gig_sync=None,
+               levelmatch_folder=None, sound=None, notice=None):
     """announce: write ~/.g3xn/daemon.json so g3xn-mcp finds this daemon.
     model: the pedal this app drives (default: the mode's). One app drives one pedal;
     switch(key): restart on the other pedal (see ModeServer), None = this daemon can't.
@@ -440,7 +565,10 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     pedal connects (None = no automatic backups, none listed).
     tracks_folder: where the ghost band's recordings live (None = ~/.g3xn/tracks, made when the
     first one is uploaded).
-    guitars_file: which guitar each slot's tone is for (None = only until the daemon stops)."""
+    guitars_file: which guitar each slot's tone is for (None = only until the daemon stops).
+    levelmatch_folder: the level match session (None = a temporary folder).
+    sound: level match's sound, (output, input) -> a loop (audio.SoundCard, audio.SimLoop); None = no sound.
+    notice: (text) when a level match job ends, to the phone (a notify.Notifier); None = no notice."""
     remote = remote or Remote()
     footswitches = footswitches or Footswitches()
     if remote.port == port:
@@ -456,6 +584,15 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     guitars = Guitars(guitars_file)
     chat = chat or Chat("http://127.0.0.1:%d" % port, hub.emit)
     talk = talk or Talk(hub.emit, chat.send)
+
+    def heard(view, reason):
+        """A level match job changed what the scratch slot plays (on its own thread). The event loop tells
+        the clients and keeps it in the time machine, so live and history events leave in order."""
+        if hub.loop:
+            hub.loop.call_soon_threadsafe(tried, view, "levelmatch", reason)
+    levelmatch = LevelMatch(levelmatch_folder or tempfile.mkdtemp(prefix="g3xn-levelmatch-"), model, worker.submit,
+                            hub.emit, worker.watch, worker.unwatch, sound, heard, lambda: dict(worker.names),
+                            notice=notice)
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
@@ -477,6 +614,7 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
             if not keep_chat:
                 await asyncio.to_thread(chat.close)
             await asyncio.to_thread(footswitches.stop)
+            await asyncio.to_thread(levelmatch.close)     # a job stops, and nothing half done is kept
             await asyncio.to_thread(worker.stop)
 
     app = FastAPI(title="g3xn", version="0.1.0", lifespan=lifespan,
@@ -492,12 +630,18 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
 
     def playing(request, view, reason="", merge=False):
         """A new version of the tone being tried: tell every client and add it to the history."""
+        return tried(view, source_of(request), reason, merge)
+
+    def tried(view, source, reason="", merge=False):
         hub.emit({"type": "live", "tone": view})
         if worker.pedal and view.get("slot") == worker.pedal.scratch:
-            source = request.headers.get("x-g3xn-source", "app")
             history.record(view, source, reason, merge)
             hub.emit(dict(history.summary(), type="history"))
         return view
+
+    def source_of(request):
+        """Who sent a request: "claude" (the MCP tools say so), else "app"."""
+        return request.headers.get("x-g3xn-source", "app")
 
     def refusal(scope, path, headers, cookies):
         """None if a request may go ahead, else (status, why). On this computer's own port, only
@@ -551,6 +695,9 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
         gigs and backups. `restarting` says whether anything changed."""
         want = models.get(req.pedal)
         if want is not model:
+            kind = levelmatch.busy()
+            if kind:
+                raise ValueError("level match is busy (%s): stop it before switching pedals" % kind)
             if switch is None:
                 raise ValueError("this g3xn app can't switch pedals; start it with --pedal %s" % want.key)
             if state["locked_gig"]:
@@ -562,6 +709,7 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     @app.post("/api/release", tags=["pedal"])
     async def release():
         """Let go of the pedal so another program (ToneLib, a standalone g3xn) can use it."""
+        _refuse_if_lm_busy()
         await asyncio.wrap_future(worker.release())
         return worker.snapshot()
 
@@ -573,7 +721,9 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
 
     @app.post("/api/backup", tags=["pedal"])
     async def backup(req: BackupRequest = BackupRequest()):
-        """Copy every slot to .zptc files (default ~/g3xn-backups/<timestamp>)."""
+        """Copy every slot to .zptc files (default ~/g3xn-backups/<timestamp>). Refused while a level match job
+        plays: 150 slot reads hold the pedal worker, and the job's stomps and record watcher wait on it."""
+        _refuse_if_lm_busy()
         return await run("backing up every patch", lambda p: service.backup(p, req.folder))
 
     # --- patches ---
@@ -593,6 +743,7 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     @app.put("/api/patches/{slot}", tags=["patches"])
     async def write_patch(slot: int, req: WriteRequest):
         """Write a tone into a slot. A slot holding a patch needs replace=true."""
+        _refuse_if_lm_busy()
         refuse_if_locked([slot])
         return await run("writing patch %d" % slot, lambda p: service.write_tone(p, req.tone, slot, req.replace),
                          touches=[slot])
@@ -600,11 +751,13 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     @app.post("/api/patches/{slot}/select", tags=["patches"])
     async def select_patch(slot: int):
         """Switch the pedal to a slot (changes nothing)."""
+        _refuse_if_lm_busy()
         return await run("switching to patch %d" % slot, lambda p: service.select_patch(p, slot))
 
     @app.post("/api/patches/{slot}/save", tags=["patches"])
     async def save_to_slot(slot: int, req: SaveRequest = SaveRequest()):
         """Keep the auditioned tone: store it in `slot` and switch to it. A slot holding a patch needs replace=true."""
+        _refuse_if_lm_busy()
         refuse_if_locked([slot])
         return await run("saving to patch %d" % slot, lambda p: service.save_to_slot(p, slot, req.name, req.replace),
                          touches=lambda r: [worker.pedal.scratch, slot])
@@ -620,6 +773,7 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     async def audition(req: AuditionRequest, request: Request):
         """Play a tone (or a copy of a slot) on the scratch slot. Nothing of yours is changed.
         This is also how the chain is edited: send the whole tone with effects added, removed or moved."""
+        _refuse_if_lm_busy()
         view = await run("loading a tone to audition", lambda p: service.audition(p, req.tone, req.slot),
                          touches=lambda r: [worker.pedal.scratch])
         return playing(request, view, req.reason)
@@ -627,6 +781,7 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     @app.post("/api/tweak", tags=["live"])
     async def tweak(req: TweakRequest, request: Request):
         """Change knobs, on/off, volume or name of the auditioned tone, live."""
+        _refuse_if_lm_busy()
         view = await run("tweaking", lambda p: service.tweak(p, req.changes, req.volume, req.name),
                          touches=[] if req.name is None else lambda r: [worker.pedal.scratch])
         return playing(request, view, req.reason, merge=True)
@@ -635,6 +790,7 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     async def play(req: PlayRequest, request: Request):
         """Make the scratch slot sound like a tone the fastest way (live edits when the chain is
         the same). For A/B snapshots and anything else that already has the tone JSON."""
+        _refuse_if_lm_busy()
         view = await run("playing a tone", lambda p: service.play(p, req.tone),
                          touches=lambda r: [worker.pedal.scratch])
         return playing(request, view, req.reason)
@@ -642,6 +798,7 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     @app.post("/api/morph", tags=["live"])
     async def morph(req: MorphRequest, request: Request):
         """Glide from the tone playing now to another with the same effects, over `seconds`."""
+        _refuse_if_lm_busy()
         if not 0.2 <= req.seconds <= 30:
             raise ValueError("morph time must be 0.2 to 30 seconds")
         view = await run("morphing over %g s" % req.seconds, lambda p: service.morph(p, req.to, req.seconds),
@@ -663,16 +820,19 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     @app.post("/api/history/{entry_id}/play", tags=["history"])
     async def history_play(entry_id: int):
         """Go back (or forward) to a version and hear it."""
+        _refuse_if_lm_busy()
         return await go(history.find(entry_id))
 
     @app.post("/api/undo", tags=["history"])
     async def undo():
         """Back to the previous version."""
+        _refuse_if_lm_busy()
         return await go(history.position - 1)
 
     @app.post("/api/redo", tags=["history"])
     async def redo():
         """Forward again after an undo."""
+        _refuse_if_lm_busy()
         return await go(history.position + 1)
 
     async def go(index):
@@ -707,6 +867,7 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     @app.post("/api/gigs/load", tags=["gigs"])
     async def load_gig(gig: dict = Body(...)):
         """Back up every slot, then write the gig to the pedal."""
+        _refuse_if_lm_busy()
         refuse_if_locked()
         return await run("loading a gig", lambda p: service.load_gig(p, gig),
                          touches=lambda r: [s["slot"] for s in r["written"] if not s.get("in_place")])
@@ -731,10 +892,12 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
         """Turn one effect of the patch that's playing on or off, the way its footswitch does (with
         autosave on, the slot keeps it). It sets the state asked for; it never toggles, so asking
         twice is harmless. Like the footswitches, it still works while the app's edits are locked."""
+        _refuse_if_lm_busy()
+
         def go(p):
             if req.slot is not None and p.current() != req.slot:
                 return {"skipped": "the pedal has moved on from slot %d" % req.slot}
-            fx = _effect_in(p.edit_buffer().chain, req.effect)
+            fx = service.effect_in(p.edit_buffer().chain, req.effect)
             if fx.enabled != req.on:
                 p.stomp(fx.position, req.on)
             view = service.live_view(p)
@@ -753,6 +916,7 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     async def restore_from_backup(req: RestoreRequest):
         """Put one slot back the way a backup has it. What the slot holds now is saved first
         (in <backups>/replaced/<time>/)."""
+        _refuse_if_lm_busy()
         if not backups:
             raise PedalError("this daemon keeps no backups")
         refuse_if_locked([req.slot])
@@ -856,6 +1020,7 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     @app.post("/api/setlists/{gig_id}/load", tags=["gigs"])
     async def load_setlist(gig_id: str):
         """Back up every slot, write the gig, and make it the one the stage view follows."""
+        _refuse_if_lm_busy()
         refuse_if_locked()
         gig = _gig_or_404(gig_id)
         result = await run("loading %s" % gig.get("name", "the gig"), lambda p: service.load_saved_gig(p, gigs, gig_id),
@@ -915,6 +1080,7 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     async def restore_setlist(gig_id: str):
         """The panic button: put back every song that changed since the gig was loaded (the changed
         versions are backed up first). Works while the gig is locked; the pedal stays on its patch."""
+        _refuse_if_lm_busy()
         gig = _gig_or_404(gig_id)
         loaded = loaded_slots(gig)
         return await run("putting %s back" % gig.get("name", "the gig"), lambda p: service.restore_gig(p, loaded),
@@ -1095,6 +1261,10 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
         if action["do"] == "talk":
             talk.press() if pressed else talk.release()
             return
+        kind = levelmatch.busy()
+        if kind:                # nothing else may change what the pedal plays during a level match job
+            hub.emit({"type": "footswitch", "error": LM_BUSY % kind})
+            return
         job = worker.submit(action["do"].replace("_", " "), lambda p: footswitch_job(p, action))
         job.add_done_callback(footswitch_done)
 
@@ -1261,6 +1431,8 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     @app.post("/api/tuner", tags=["tuner"])
     async def tuner(req: TunerRequest):
         """Turn the tuner on or off. Readings arrive as "tuner" events on /api/events."""
+        _refuse_if_lm_busy()
+
         def go(p):
             p.tuner(req.on)
             worker.tuner_on = req.on
@@ -1270,7 +1442,202 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     @app.post("/api/tuner/read", tags=["tuner"])
     async def tuner_read(req: TunerReadRequest = TunerReadRequest()):
         """Run the tuner for a few seconds and report the note and how far off it was."""
+        _refuse_if_lm_busy()
         return await run("tuning", lambda p: service.tuner(p, req.seconds))
+
+    # --- level match (the Levels screen; see levelmatch.py) ---
+
+    def _refuse_if_lm_busy():
+        """While a level match job plays through the pedal, nothing else may change what the pedal plays."""
+        kind = levelmatch.busy()
+        if kind:
+            raise PedalError(LM_BUSY % kind)
+
+    def lm_backup(name):
+        """The walk-through's backup folder: an absolute path, else the name of one of this daemon's backups."""
+        if os.path.isabs(name):
+            return name
+        if backups:
+            with contextlib.suppress(KeyError):
+                return backups.folder(name)
+        raise ValueError("there's no backup folder %r" % name)
+
+    @app.get("/api/levelmatch", tags=["levelmatch"])
+    async def lm_state():
+        """Level match: whether it is installed and can run here, the rig and the cable, the job running and
+        the last one, the queue, the DI clips and the reference. Never fails: `problem` says why it can't run."""
+        return await asyncio.to_thread(levelmatch.state)
+
+    @app.get("/api/levelmatch/devices", tags=["levelmatch"])
+    async def lm_devices():
+        """The WASAPI sound devices to play out of and record from."""
+        return await asyncio.to_thread(levelmatch.devices)
+
+    @app.put("/api/levelmatch/rig", tags=["levelmatch"])
+    async def lm_rig(req: LmRigRequest, request: Request):
+        """Change the rig: its setup (swap: One cable, split: Two channels) first, then the devices, the swap
+        rig's playback gain and the cable (guitar or aux). Only Cameron sets the setup and the cable."""
+        return await asyncio.to_thread(levelmatch.set_rig, source_of(request), **req.model_dump(exclude_unset=True))
+
+    @app.post("/api/levelmatch/queue", tags=["levelmatch"])
+    async def lm_queue(req: LmQueueRequest):
+        """Start the walk-through: ref (UTB, read from pedal slot 1), the gig's songs in set order, then the
+        rest of the backup's own patches. A walk-through with work in it needs replace=true; it is kept."""
+        gig = _gig_or_404(req.gig) if req.gig else None
+        return await asyncio.to_thread(levelmatch.build_queue, lm_backup(req.backup), gig, req.reference_from,
+                                       req.first_own_slot, req.replace)
+
+    @app.get("/api/levelmatch/decisions", tags=["levelmatch"])
+    async def lm_decisions(since: float = 0.0, patch: str = ""):
+        """Every decision newer than `since`, across the queue or for one patch, oldest first. Pass `now`
+        as `since` next time."""
+        return await asyncio.to_thread(levelmatch.decisions, since, patch)
+
+    @app.get("/api/levelmatch/patches/{pid}", tags=["levelmatch"])
+    async def lm_patch(pid: str):
+        """One patch of the walk-through: its plan, clip, stomps, versions with their measures, listens,
+        notes and decisions."""
+        return await asyncio.to_thread(levelmatch.patch, pid)
+
+    @app.put("/api/levelmatch/patches/{pid}", tags=["levelmatch"])
+    async def lm_set_patch(pid: str, req: LmPatchRequest):
+        """Change a patch: song, clip, start_s, seconds, stomp_effects, stomps, target_slot, and current
+        (true: the patch the screen shows). clip and target_slot take null for none."""
+        fields = {k: v for k, v in req.model_dump(exclude_unset=True).items()
+                  if v is not None or k in ("clip", "target_slot")}
+        return await asyncio.to_thread(levelmatch.set_patch, pid, **fields)
+
+    @app.post("/api/levelmatch/probe", tags=["levelmatch"])
+    async def lm_probe():
+        """Check the loop with test chirps: delay, gain, noise, hum and echo, then the marker (swap) or the
+        mute (split). Starts a job; its result is in the done event and GET /api/levelmatch/job."""
+        return await asyncio.to_thread(levelmatch.probe)
+
+    @app.post("/api/levelmatch/hiz", tags=["levelmatch"])
+    async def lm_hiz():
+        """The split rig's one-time Hi-Z gain, with the aux in the Hi-Z channel. Starts a job."""
+        return await asyncio.to_thread(levelmatch.hiz)
+
+    @app.post("/api/levelmatch/tone", tags=["levelmatch"])
+    async def lm_tone():
+        """A test tone through the loop, with a verdict that says which half of the loop is broken. Needs no
+        cable, no probe and no queue, and changes nothing in the rig. Starts a job."""
+        return await asyncio.to_thread(levelmatch.tone)
+
+    @app.post("/api/levelmatch/calibrate", tags=["levelmatch"])
+    async def lm_calibrate(req: LmCalibrateRequest = LmCalibrateRequest()):
+        """Play a DI excerpt through the loop and solve the playback gain or the recorder offset. Starts a job."""
+        return await asyncio.to_thread(levelmatch.calibrate, req.clip, req.start_s, req.seconds, req.solve)
+
+    @app.post("/api/levelmatch/record", tags=["levelmatch"])
+    async def lm_record(req: LmRecordRequest):
+        """Record a DI clip, for `patch` when given (the split rig needs it). Starts a job."""
+        return await asyncio.to_thread(levelmatch.record, req.clip, req.song, req.patch or None, req.replace,
+                                       req.min_seconds, req.quiet_seconds, req.max_seconds)
+
+    @app.post("/api/levelmatch/record_all", tags=["levelmatch"])
+    async def lm_record_all(req: LmRecordAllRequest = LmRecordAllRequest()):
+        """Record a DI for every song in one job, with the guitar in: a count-in, then a take of `seconds`,
+        song after song in queue order (or `patches`). It leaves out ref and, with only_missing, every song
+        that has a DI. Starts a job; each song's progress is in the job events."""
+        return await asyncio.to_thread(levelmatch.record_all, req.seconds, req.lead_seconds, req.only_missing,
+                                       req.patches)
+
+    @app.post("/api/levelmatch/record_all/skip", tags=["levelmatch"])
+    async def lm_record_all_skip():
+        """End Record all's count-in or take now, keep no clip for that song, and go on to the next."""
+        return await asyncio.to_thread(levelmatch.record_all_skip)
+
+    @app.post("/api/levelmatch/record_all/redo", tags=["levelmatch"])
+    async def lm_record_all_redo():
+        """Record a song again: during a take, that song; during a count-in, the song before (its clip is
+        deleted)."""
+        return await asyncio.to_thread(levelmatch.record_all_redo)
+
+    @app.post("/api/levelmatch/patches/{pid}/measure", tags=["levelmatch"])
+    async def lm_measure(pid: str, request: Request, req: LmMeasureRequest = LmMeasureRequest()):
+        """Play the patch's DI through a version and measure the take: `version` again, a new version from
+        `from_version` with `changes` and `volume`, or from `tone`. Starts a job."""
+        return await asyncio.to_thread(levelmatch.measure, pid, req.version, req.from_version, req.changes,
+                                       req.volume, req.tone, req.why, req.start_s, req.seconds, source_of(request))
+
+    @app.post("/api/levelmatch/patches/{pid}/listen", tags=["levelmatch"])
+    async def lm_listen(pid: str, req: LmListenRequest = LmListenRequest()):
+        """Record Cameron playing live through a version (swap rig, guitar in). Starts a job."""
+        return await asyncio.to_thread(levelmatch.listen, pid, req.version, req.seconds, req.quiet_seconds)
+
+    @app.post("/api/levelmatch/patches/{pid}/notes", tags=["levelmatch"])
+    async def lm_note(pid: str, req: LmNoteRequest, request: Request):
+        """A note on a patch: Claude's proposal, a finding, a question or a plain note."""
+        return await asyncio.to_thread(levelmatch.add_note, pid, req.text, req.kind, req.version, source_of(request))
+
+    @app.post("/api/levelmatch/patches/{pid}/decision", tags=["levelmatch"])
+    async def lm_decide(pid: str, req: LmDecisionRequest, request: Request):
+        """Cameron's decision: approve, deny, remove or note. From Claude, approve and remove quote his words."""
+        return await asyncio.to_thread(levelmatch.decide, pid, req.decision, req.version, req.text,
+                                       source_of(request))
+
+    @app.post("/api/levelmatch/patches/{pid}/save", tags=["levelmatch"])
+    async def lm_save(pid: str, req: LmSaveRequest = LmSaveRequest()):
+        """Write the approved version into its slot and switch the pedal to it. A slot holding a patch needs
+        replace=true and the slot named; the old patch is kept in a file."""
+        return await asyncio.to_thread(levelmatch.save, pid, req.slot, req.replace,
+                                       lambda slot: refuse_if_locked([slot]))
+
+    @app.post("/api/levelmatch/scratch/clear", tags=["levelmatch"])
+    async def lm_clear_scratch():
+        """Write an Empty patch over the scratch slot when a job found a patch g3xn did not put there. The old
+        patch is kept in a file. Refused while a job runs, or while a locked gig holds the slot."""
+        return await asyncio.to_thread(levelmatch.clear_scratch, lambda slot: refuse_if_locked([slot]))
+
+    @app.get("/api/levelmatch/job", tags=["levelmatch"])
+    async def lm_job():
+        """The level match job running now, and how the last one ended (its result or error)."""
+        return await asyncio.to_thread(levelmatch.job)
+
+    @app.post("/api/levelmatch/job/stop", tags=["levelmatch"])
+    async def lm_stop(req: LmStopRequest = LmStopRequest()):
+        """End the running job. keep: a recording ends and is kept. Any other job ends with "stopped"."""
+        return await asyncio.to_thread(levelmatch.stop, req.keep)
+
+    @app.get("/api/levelmatch/patches/{pid}/wave", tags=["levelmatch"])
+    async def lm_wave(pid: str, version: int | None = None, listen: int | None = None, columns: int = 1000):
+        """The waveform: the DI excerpt and a version's take lined up, a listen's take, or the DI alone."""
+        return await asyncio.to_thread(levelmatch.wave, pid, version, listen, columns)
+
+    def lm_audio(find, *args):
+        """A take or DI as audio/wav for an <audio> element: Range requests work, so a phone's player can seek.
+        The file comes from the patch's own record, never from the URL; a missing one is a 404."""
+        try:
+            path = find(*args)
+        except NoAudio as err:
+            return JSONResponse({"error": str(err)}, status_code=404)
+        return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/levelmatch/patches/{pid}/versions/{n}/take", tags=["levelmatch"])
+    async def lm_version_take(pid: str, n: int):
+        """The take version n's measure recorded through the pedal."""
+        return await asyncio.to_thread(lm_audio, lambda: levelmatch.take_file(pid, version=n))
+
+    @app.get("/api/levelmatch/patches/{pid}/listens/{n}/take", tags=["levelmatch"])
+    async def lm_listen_take(pid: str, n: int):
+        """The take of listen n: Cameron playing live through a version."""
+        return await asyncio.to_thread(lm_audio, lambda: levelmatch.take_file(pid, listen=n))
+
+    @app.get("/api/levelmatch/patches/{pid}/di", tags=["levelmatch"])
+    async def lm_di(pid: str):
+        """The patch's DI clip, the whole of it: the dry guitar before the pedal."""
+        return await asyncio.to_thread(lm_audio, levelmatch.di_file, pid)
+
+    @app.get("/api/levelmatch/patches/{pid}/spectrum", tags=["levelmatch"])
+    async def lm_spectrum(pid: str, versions: str = ""):
+        """The spectrum of the DI, each version named (versions=1,3; default every measured one) and the
+        reference, shape only."""
+        try:
+            ns = [int(n) for n in versions.split(",")] if versions else None
+        except ValueError:
+            raise ValueError("versions is a list of version numbers: versions=1,3") from None
+        return await asyncio.to_thread(levelmatch.spectrum, pid, ns)
 
     # --- live events ---
 
@@ -1290,6 +1657,8 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
                                                                    for n, name in sorted(worker.names.items())]})
             await ws.send_json(dict(history.summary(), type="history"))
             await ws.send_json(gigs_event())
+            job = (await asyncio.to_thread(levelmatch.job))["job"]
+            await ws.send_json({"type": "levelmatch", "kind": "job", "job": job})
             while True:
                 await ws.send_json(await q.get())
 
@@ -1304,19 +1673,31 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
             hub.clients.discard(q)
 
     if os.path.isdir(UI_DIR):
-        app.mount("/", StaticFiles(directory=UI_DIR, html=True), name="ui")
+        app.mount("/", UiFiles(directory=UI_DIR, html=True), name="ui")
 
     return app
 
 
+class UiFiles(StaticFiles):
+    """app/dist as the daemon serves it. index.html (and every page outside assets/) answers Cache-Control:
+    no-cache, so the Electron window asks again after npm run build and never keeps an old screen. The files
+    under assets/ carry a hash in their names, so they keep the default."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if not path.replace("\\", "/").startswith("assets/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def start_in_thread(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, gigs_folder=None,
                     remote=None, footswitches=None, chat=None, talk=None, backups_folder=None, tracks_folder=None,
-                    guitars_file=None, gig_sync=None):
+                    guitars_file=None, gig_sync=None, levelmatch_folder=None, sound=None):
     """Run the daemon on a background thread (for the desktop window and tests).
     Returns (url, stop) once it is serving."""
     app = create_app(make_pedal, port, announce, history_file, gigs_folder, remote, footswitches=footswitches,
                      chat=chat, talk=talk, backups_folder=backups_folder, tracks_folder=tracks_folder,
-                     guitars_file=guitars_file, gig_sync=gig_sync)
+                     guitars_file=guitars_file, gig_sync=gig_sync, levelmatch_folder=levelmatch_folder, sound=sound)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, name="g3xn-daemon", daemon=True)
     thread.start()
@@ -1421,12 +1802,19 @@ def app_builder(args, port=None):
                 models.use(key)                     # Claude and the command line follow the app
             chat.refresh()
             switch(key)
-        app = create_app(make(model), port, announce=real, history_file=model.history_file if real else None,
+        make_pedal = make(model)                    # under --sim, this makes the model's virtual device
+        if real:
+            levelmatch_folder, sound = os.path.join(os.path.dirname(model.history_file), "levelmatch"), audio.SoundCard
+        else:                                       # a loop over the virtual pedal: for screens, not numbers
+            device = make.devices[model.key]
+            levelmatch_folder, sound = None, lambda output, input: audio.SimLoop(device)
+        app = create_app(make_pedal, port, announce=real, history_file=model.history_file if real else None,
                          gigs_folder=model.gigs_folder if real else None,
                          backups_folder=service.backup_root_of(model) if real else None, tracks_folder=tracks,
                          guitars_file=model.guitars_file if real else None, remote=remote,
                          remote_on=was["remote_on"], footswitches=footswitches, chat=chat, keep_chat=True,
-                         model=model, switch=change, gig_sync=sync)
+                         model=model, switch=change, gig_sync=sync, levelmatch_folder=levelmatch_folder,
+                         sound=sound, notice=Notifier() if real else None)
         was["emit"] = app.state.emit
         return app
     def close():
@@ -1478,22 +1866,6 @@ def add_pedal_options(ap):
                     help="use a virtual pedal, loaded from a backup folder (default data/pedal_dump if present)")
 
 
-def _effect_in(chain, which):
-    """The effect in `chain` that `which` names: a number (1 = first) or a name ("octave" finds OctFuzz
-    if nothing is called just that)."""
-    if isinstance(which, int) or str(which).strip().isdigit():
-        n = int(which)
-        if not 1 <= n <= len(chain):
-            raise ValueError("this patch has %d effects; there's no effect %d" % (len(chain), n))
-        return chain[n - 1]
-    want = str(which).strip().lower()
-    for match in (lambda name: name == want, lambda name: name.startswith(want), lambda name: want in name):
-        found = [fx for fx in chain if match(fx.name.lower())]
-        if found:
-            return found[0]
-    raise ValueError("this patch has no %s (it has %s)" % (which, ", ".join(fx.name for fx in chain)))
-
-
 def first_pedal(args):
     """The pedal to start on: --pedal, else the mode."""
     return models.get(args.pedal) if args.pedal else models.active()
@@ -1501,7 +1873,8 @@ def first_pedal(args):
 
 def pedal_factory(args):
     """model -> (() -> Pedal) for the options from add_pedal_options: the real pedal, or a virtual
-    one. Each pedal has its own virtual device, kept for as long as this program runs."""
+    one. Each pedal has its own virtual device, kept for as long as this program runs, in the
+    factory's `devices` by model key (level match's SimLoop plays through it)."""
     devices = {}
 
     def scratch(model):
@@ -1519,6 +1892,7 @@ def pedal_factory(args):
                                   else VirtualPedal(model=model.key))
         device = devices[model.key]
         return lambda: Pedal(scratch=scratch(model), device=device)
+    for_model.devices = devices
     return for_model
 
 

@@ -109,6 +109,22 @@ def get_patch(pedal, slot):
     return dict(tone(pedal.read(slot)), slot=slot)
 
 
+def effect_in(chain, which):
+    """The effect in `chain` that `which` names: a number (1 = first) or a name ("octave" finds OctFuzz
+    if nothing is called just that)."""
+    if isinstance(which, int) or str(which).strip().isdigit():
+        n = int(which)
+        if not 1 <= n <= len(chain):
+            raise ValueError("this patch has %d effects; there's no effect %d" % (len(chain), n))
+        return chain[n - 1]
+    want = str(which).strip().lower()
+    for match in (lambda name: name == want, lambda name: name.startswith(want), lambda name: want in name):
+        found = [fx for fx in chain if match(fx.name.lower())]
+        if found:
+            return found[0]
+    raise ValueError("this patch has no %s (it has %s)" % (which, ", ".join(fx.name for fx in chain)))
+
+
 def find_effects(query="", group=""):
     return {"effects": [{"name": e.name, "group": e.group, "positions": e.positions, "dsp_percent": e.dsp_percent,
                          "description": e.description} for e in catalog().search(query, group or None)]}
@@ -218,8 +234,16 @@ def save_to_slot(pedal, slot, name=None, replace=False):
 def write_tone(pedal, tone, slot, replace=False):
     """Write a tone straight into a slot without auditioning it. A patch it replaces is kept
     as a file first ("kept" in the result)."""
+    return write_patch(pedal, Patch.from_dict(tone, pedal.model), slot, replace)
+
+
+def write_patch(pedal, patch, slot, replace=False):
+    """Write a Patch straight into a slot, every stored byte as it is (tone JSON loses hidden
+    knob values). A patch it replaces is kept as a file first ("kept" in the result)."""
+    problems = patch.problems()
+    if problems:
+        raise PedalError("refusing to write: " + "; ".join(problems))
     kept = _keep_or_refuse(pedal, slot, replace)
-    patch = Patch.from_dict(tone, pedal.model)
     pedal.write(slot, patch)
     return dict({"written": patch.name, "slot": slot}, **kept)
 

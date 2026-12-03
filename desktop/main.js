@@ -13,7 +13,7 @@
 // The daemon is the one packed into the app (resources/g3xn-daemon), else the repo's own
 // (.venv/Scripts/g3xn-daemon.exe): the repo is G3XN_REPO, else the one this was built from
 // (build-config.json), else the folder above this one.
-const { app, BrowserWindow, session, shell } = require("electron");
+const { app, BrowserWindow, Notification, session, shell } = require("electron");
 const { spawn, execFile } = require("node:child_process");
 const fs = require("node:fs");
 const net = require("node:net");
@@ -109,6 +109,62 @@ function stopDaemon() {
   else process.kill(pid);
 }
 
+// --- level match notices ---
+//
+// When a level match job ends, the daemon's events say so: {type: "levelmatch", kind: "done", notice}.
+// The window shows that line as a Windows toast. G3XN_NOTIFY=off (or "phone") turns it off, and so
+// does "desktop": false in ~/.g3xn/notify.json. The daemon sends the same line to the phone itself.
+
+function desktopNotices() {
+  const say = (process.env.G3XN_NOTIFY || "").trim().toLowerCase();
+  if (["off", "0", "false", "no", "none", "phone"].includes(say)) return false;
+  try {
+    return JSON.parse(fs.readFileSync(path.join(HOME, "notify.json"), "utf8").replace(/^\uFEFF/, "")).desktop !== false;
+  } catch {
+    return true;
+  }
+}
+
+/** Listen to the daemon at url for level match jobs that end, and show each one's notice. It
+ *  connects again 3 s after the daemon goes away (a pedal switch restarts it), while the app runs. */
+function watchNotices(url, win) {
+  if (typeof WebSocket !== "function" || !Notification.isSupported()) return;
+  let retry = null;
+  const connect = () => {
+    retry = null;
+    if (win.isDestroyed()) return;
+    let ws;
+    try {
+      ws = new WebSocket(url.replace(/^http/, "ws") + "/api/events");
+    } catch {
+      retry = setTimeout(connect, 3000);
+      return;
+    }
+    ws.addEventListener("message", (e) => {
+      let event;
+      try {
+        event = JSON.parse(e.data);
+      } catch {
+        return;
+      }
+      if (event.type !== "levelmatch" || event.kind !== "done" || !event.notice || !desktopNotices()) return;
+      const toast = new Notification({ title: "g3xn", body: event.notice });
+      toast.on("click", () => {
+        if (win.isDestroyed()) return;
+        if (win.isMinimized()) win.restore();
+        win.focus();
+      });
+      toast.show();
+    });
+    ws.addEventListener("close", () => {
+      if (!retry && !win.isDestroyed()) retry = setTimeout(connect, 3000);
+    });
+    ws.addEventListener("error", () => ws.close());
+  };
+  win.on("closed", () => retry && clearTimeout(retry));
+  connect();
+}
+
 // --- the window ---
 
 const boundsFile = () => path.join(app.getPath("userData"), "window.json");
@@ -191,10 +247,14 @@ async function open() {
     }
   });
   win.loadURL(url + "/#stage");
+  watchNotices(url, win);
 }
 
 // The sim keeps its own window size and runs beside the real one.
 if (SIM) app.setPath("userData", path.join(app.getPath("userData"), "sim"));
+// Windows shows a toast only for a known app id. The zip has no Start Menu shortcut, so the app's own
+// exe path is the id, as Electron's notification guide says for that case.
+if (process.platform === "win32") app.setAppUserModelId(process.execPath);
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {

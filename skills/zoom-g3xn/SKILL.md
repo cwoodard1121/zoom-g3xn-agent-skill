@@ -113,3 +113,26 @@ The g3xn app keeps saved gigs (`saved_gigs`, `get_gig`). For a change across a w
 Other forms: `{"change": "volume", "by": 5}`, `{"change": "off", "effects": "delay"}` and `{"change": "remove", "effects": "Comp"}`. Call it with `save=false` first and tell the user what each song gets and which are left alone (and why: no match, or it wouldn't fit). Then call `save=true` and `load_saved_gig` to put it on the pedal. Knob names are the pedal's own, and many effects call their level `VOL`; a wrong name comes back with the right ones.
 
 If the user turned knobs on the pedal during a show (autosave keeps them), `check_gig` lists what changed and `restore=true` puts the gig back (the changed versions are backed up first). While the app has a gig locked for a show, writes to its slots are refused: tell the user, and don't try to get around it.
+
+## Level match (the app's Levels screen)
+
+These tools work only while the g3xn app runs. Level match makes each patch as loud as the reference (UTB) and checks its tone against Cameron's DI. The walk-through goes UTB first, then the gig's songs in set order, then his other patches.
+
+| Tool | Use it to |
+|---|---|
+| `level_match_status(patch)` / `level_match_setup(backup, gig)` | see the rig, the queue and one patch, and start the walk-through from a backup and a saved gig |
+| `level_match_hiz()` | the split rig's one-time Hi-Z gain: start it only after Cameron says the aux is in the Hi-Z channel. Cameron's own way skips it: a take through the Hi-Z channel, then `level_match_check("calibrate", solve="gain")` |
+| `level_match_tone()` | a test tone through the loop when a probe fails or nothing comes back: its `verdict` says which half of the loop is broken |
+| `level_match_record(clip, patch)` / `level_match_listen(patch)` | record a DI (guitar volume at 9), or record Cameron playing live through a version |
+| `level_match_check(kind)` | `"probe"` the loop, then `"calibrate"` it: measure waits for a passing calibrate |
+| `level_match_measure(patch, from_version, changes, volume, why)` | make a version and measure it: loudness, squash and EQ, with a waveform PNG and an EQ PNG to read |
+| `level_match_note(patch, text, kind)` | put your proposal, a finding or a question on the screen |
+| `level_match_decisions(since)` / `level_match_decide(patch, decision, text)` | read Cameron's decisions before each new version, and record a decision he made, with his words in `text` |
+| `level_match_save(patch)` | write the approved version to its slot, after Cameron says to save |
+| `level_match_job(wait, stop)` | wait for the running job, or stop it |
+
+Cameron approves. You record only the decisions he made, with his words. You never set the cable or the rig setup: ask him to press **Guitar in**, **Aux in** or the setup switch (One cable or Two channels). Change one or two knobs per version, and say each change in the pedal's words. Keep the level equal while he judges tone, and let him judge the stomped part last.
+
+On the split rig Cameron plays dry and stomps the song's switches. Read the logged stomps back to him before the first measure.
+
+Past patch volume 120, raise a level effect after the amp (OutputBST, Gt GEQ 7 VOL or the amp's VOL). Never add gain before the amp. Keep compression light and per song: no heavy squash with make-up gain.
