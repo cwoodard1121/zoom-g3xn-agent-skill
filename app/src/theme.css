@@ -50,7 +50,33 @@
   --c-bad-soft: #2c1513;
   --c-bad-line: #5c2a26;
   --c-idle: #5b616b;          /* an idle dot, the DI trace */
+  --c-trace-old: #6b7280;     /* other versions' traces, a quiet meter fill */
   --c-focus: var(--c-accent);
+
+  /* more steps from the mockups */
+  --c-text-bright: #f1f3f5;   /* effect names, knob values */
+  --c-text-title: #eceef1;    /* song names in a table */
+  --c-text-hover: #eef0f2;    /* a sidebar link under the pointer */
+  --c-text-3: #d5d9de;        /* Claude's answers, notes, icon buttons */
+  --c-text-pill: #c9cdd3;     /* pill text */
+  --c-text-nav: #b4bac3;      /* sidebar links, keys */
+  --c-grip: #6b717b;          /* drag handles */
+  --c-border-card: #23262c;   /* effect cards, small separators */
+  --c-ring: #2f333a;          /* switch and badge outlines */
+  --c-dash: #2c3037;          /* dashed empty boxes, key outlines */
+  --c-warn-line: #5c4224;     /* the border of a warning card or pill */
+  --c-surface-well: #101114;  /* a sunk well, such as the lyrics box */
+  --c-surface-segmented: #111215; /* the ground of a segmented control */
+  --c-row-hover: #14161a;     /* a table line under the pointer */
+  --c-seg-off: #22252b;       /* an unlit meter segment */
+  --c-band: #24324a;          /* the target band on a loudness line */
+  --c-band-mid: #4a505a;      /* the middle mark on a loudness line */
+
+  /* effect group dots (A-Tone mockup) */
+  --c-group-amp: #e5c46b;
+  --c-group-cab: #a3a9b3;
+  --c-group-drive: #f2a35a;
+  --c-group-reverb: #6fc3df;
 
   /* type */
   --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -126,11 +152,11 @@ code, kbd, samp, pre { font-family: var(--font-mono); font-size: 0.95em; }
 ::selection { background: var(--c-accent); color: var(--c-accent-ink); }
 ::placeholder { color: var(--c-text-faint); opacity: 1; }
 
-* { scrollbar-width: thin; scrollbar-color: #343841 transparent; }
+* { scrollbar-width: thin; scrollbar-color: var(--c-border-strong) transparent; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #2a2e35; border: 2px solid var(--c-bg); border-radius: var(--r-pill); }
-::-webkit-scrollbar-thumb:hover { background: #3a3f48; }
+::-webkit-scrollbar-thumb { background: var(--c-border-strong); border: 2px solid var(--c-bg); border-radius: var(--r-pill); }
+::-webkit-scrollbar-thumb:hover { background: var(--c-border-hover); }
 
 /* ---------- small text helpers ---------- */
 
@@ -153,8 +179,8 @@ code, kbd, samp, pre { font-family: var(--font-mono); font-size: 0.95em; }
 }
 .kbd {
   display: inline-block;
-  font: var(--fw-regular) var(--fs-xs)/16px var(--font-mono); color: #b4bac3;
-  border: 1px solid #2c3037; border-bottom-width: 2px; border-radius: var(--r-xs);
+  font: var(--fw-regular) var(--fs-xs)/16px var(--font-mono); color: var(--c-text-nav);
+  border: 1px solid var(--c-dash); border-bottom-width: 2px; border-radius: var(--r-xs);
   padding: 0 5px; background: var(--c-surface-3); white-space: nowrap;
 }
 
@@ -190,7 +216,7 @@ a.button { text-decoration: none; }
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 28px; height: 28px; padding: 0;
   border: 1px solid var(--c-border-strong); border-radius: var(--r);
-  background: var(--c-surface-3); color: #d5d9de; cursor: pointer;
+  background: var(--c-surface-3); color: var(--c-text-3); cursor: pointer;
 }
 .icon-button:hover:not(:disabled) { background: var(--c-surface-hover); color: var(--c-text-strong); }
 .icon-button:disabled { opacity: 0.4; cursor: default; }
@@ -211,7 +237,7 @@ a.button { text-decoration: none; }
 /* Segmented control: a group of buttons with aria-pressed. */
 .segmented {
   display: inline-flex; gap: 2px; padding: 2px; flex: none;
-  border: 1px solid var(--c-border-control); border-radius: var(--r-md); background: #111215;
+  border: 1px solid var(--c-border-control); border-radius: var(--r-md); background: var(--c-surface-segmented);
 }
 .segmented button, .segmented a {
   display: inline-flex; align-items: center; gap: 6px;
@@ -296,18 +322,18 @@ input[type="range"]:focus-visible { outline-offset: 2px; }
 .table td { padding: 5px 10px; border-bottom: 1px solid var(--c-border-subtle); vertical-align: middle; }
 .table tr:last-child td { border-bottom: 0; }
 .table .r, .table .num { text-align: right; }
-.table tbody tr:hover td { background: #14161a; }
+.table tbody tr:hover td { background: var(--c-row-hover); }
 .table tr.sel td, .table tr[aria-selected="true"] td { background: var(--c-surface-selected); }
 
 /* A rounded label with an optional dot: "Working", "On the pedal". */
 .pill {
   display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px;
   border: 1px solid var(--c-border-strong); border-radius: var(--r-pill);
-  font-size: 12px; color: #c9cdd3; white-space: nowrap;
+  font-size: 12px; color: var(--c-text-pill); white-space: nowrap;
 }
 .pill.accent { border-color: var(--c-accent-line); color: var(--c-accent); }
 .pill.ok { border-color: var(--c-ok-line); color: var(--c-ok-text); }
-.pill.warn { border-color: #5c4224; color: var(--c-warn); }
+.pill.warn { border-color: var(--c-warn-line); color: var(--c-warn); }
 .pill.bad { border-color: var(--c-bad-line); color: var(--c-bad); }
 
 /* A small square tag. */
@@ -333,12 +359,12 @@ input[type="range"]:focus-visible { outline-offset: 2px; }
 @keyframes c-pulse { 50% { opacity: 0.35; } }
 
 /* A status word beside its dot. */
-.status-word { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-ui); color: #d5d9de; white-space: nowrap; }
+.status-word { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-ui); color: var(--c-text-3); white-space: nowrap; }
 
 /* An empty state. */
 .empty-state {
   display: grid; justify-items: start; gap: 8px; padding: var(--sp-6);
-  border: 1px dashed #2c3037; border-radius: var(--r-lg); color: var(--c-text-muted);
+  border: 1px dashed var(--c-dash); border-radius: var(--r-lg); color: var(--c-text-muted);
 }
 
 /* A dialog or popover surface. */
@@ -391,6 +417,7 @@ input[type="range"]:focus-visible { outline-offset: 2px; }
 .cmd:hover { border-color: var(--c-border-hover); color: var(--c-text-muted); }
 .cmd-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmdbar-tools { display: flex; align-items: center; gap: 8px; flex: none; }
+.cmdbar-more { display: none; } /* phone width only: it opens the tools row */
 
 /* Buttons in the bar that other components render (the phone, let go of the pedal). */
 .cmdbar .status-action {
@@ -412,9 +439,9 @@ input[type="range"]:focus-visible { outline-offset: 2px; }
 }
 .nav-link {
   display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 10px;
-  border-radius: var(--r); color: #b4bac3; text-decoration: none; font-weight: var(--fw-medium);
+  border-radius: var(--r); color: var(--c-text-nav); text-decoration: none; font-weight: var(--fw-medium);
 }
-.nav-link:hover { background: var(--c-surface-3); color: #eef0f2; }
+.nav-link:hover { background: var(--c-surface-3); color: var(--c-text-hover); }
 .nav-link[aria-current="page"], .nav-link[aria-current="true"] { background: var(--c-surface-active); color: var(--c-text-strong); }
 .nav-link[aria-current="page"] .icon, .nav-link[aria-current="true"] .icon { color: var(--c-accent); }
 .nav-link.sub { min-height: 28px; padding-left: 36px; font-size: var(--fs-ui); font-weight: var(--fw-regular); }
@@ -428,6 +455,7 @@ input[type="range"]:focus-visible { outline-offset: 2px; }
   margin: 6px 4px 0; padding: 10px; display: flex; flex-direction: column; gap: 4px;
   border: 1px solid var(--c-border); border-radius: var(--r-lg); background: var(--c-surface);
 }
+.sidecard-name { font-weight: var(--fw-semibold); color: var(--c-text-strong); overflow-wrap: anywhere; }
 
 .main { grid-area: main; min-width: 0; padding: 22px 28px 28px; }
 
@@ -473,13 +501,22 @@ input[type="range"]:focus-visible { outline-offset: 2px; }
     grid-template-rows: auto 1fr auto auto;
     grid-template-areas: "cmdbar" "main" "claude" "sidebar";
   }
+  /* One row: the pedal light, what the pedal does, the page switcher and the tools button.
+     The tools (guitar or bass, phone, let go) open in a second row under it. */
   .cmdbar { flex-wrap: wrap; gap: 8px 10px; padding: 8px 12px; }
   .cmdbar > .spacer { display: none; }
   .brand { width: auto; }
-  .pedal-text { order: 10; flex: 1 1 100%; }
-  .cmd { flex: 1 1 120px; min-width: 0; }
+  .brand-mark { display: none; }
+  .pedal-text {
+    flex: 1 1 0; white-space: normal;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  }
+  .cmd { flex: none; width: 40px; min-width: 0; height: 40px; padding: 0; justify-content: center; }
+  .cmd .cmd-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .cmd .kbd { display: none; }
-  .cmdbar-tools { flex-wrap: wrap; }
+  .cmdbar-more { display: inline-flex; width: 40px; height: 40px; }
+  .cmdbar-tools { display: none; flex: 1 1 100%; min-width: 0; flex-wrap: wrap; }
+  .cmdbar-tools.open { display: flex; }
   .sidebar {
     position: sticky; top: auto; bottom: 0; z-index: 7; height: var(--tabbar-h); overflow: visible;
     flex-direction: row; gap: 0; padding: 0 4px;

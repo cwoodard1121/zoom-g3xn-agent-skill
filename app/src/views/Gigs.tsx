@@ -469,7 +469,7 @@ function GigEditor({ gig, active, onSaved, onDeleted, onStage }: EditorProps) {
                             className={`icon-button sm bare gl-words${entry.lyrics ? " has" : ""}`}
                             onClick={() => setWords(words === i ? null : i)}
                             aria-expanded={words === i}
-                            aria-label={`Lyrics for song ${i + 1}`}
+                            aria-label={`Aa, lyrics for song ${i + 1}`}
                             title={entry.lyrics ? "Lyrics and cues" : "No lyrics yet"}
                           >
                             Aa

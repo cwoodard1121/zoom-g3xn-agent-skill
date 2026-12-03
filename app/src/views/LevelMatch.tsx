@@ -208,10 +208,13 @@ export function LevelMatch() {
               <p className="lm-hint">Record a DI for every song in one go, on a page of its own.</p>
             </div>
           ) : (
-            // Kept mounted while closed: the panel holds the Solve, DI, Start and Length you picked.
-            <div id={RIG_PANEL} hidden={!rigOpen}>
-              <AuxRig lm={lm} onState={setLm} />
-            </div>
+            <>
+              {!rigOpen && <p className="lm-hint">Sound devices, Probe, Test tone and Calibrate are behind Rig.</p>}
+              {/* Kept mounted while closed: the panel holds the Solve, DI, Start and Length you picked. */}
+              <div id={RIG_PANEL} hidden={!rigOpen}>
+                <AuxRig lm={lm} onState={setLm} />
+              </div>
+            </>
           )}
           <Process lm={lm} />
           <JobBar lm={lm} onState={setLm} />

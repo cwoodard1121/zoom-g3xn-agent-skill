@@ -6,7 +6,7 @@ import { ClaudeStrip } from "./components/ClaudeStrip";
 import { GuitarNames } from "./components/Guitar";
 import { Icon } from "./components/Icon";
 import type { IconName } from "./components/Icon";
-import { PairGate, PhoneButton } from "./components/Phone";
+import { PairGate, PhoneButton, onThisComputer } from "./components/Phone";
 import { TalkSheet } from "./components/Talk";
 import { PedalProvider, usePedal } from "./pedal";
 import { Gigs } from "./views/Gigs";
@@ -67,6 +67,7 @@ function Shell() {
         {views.map((v) => (
           <SidebarLink key={v.id} view={v} current={view === v.id} levelsSub={v.id === "levels" && view === "levels" ? sub : null} />
         ))}
+        <OnThePedal />
       </nav>
       <main className="main" id="main">
         {view === "tone" && <ToneView />}
@@ -102,6 +103,27 @@ function SidebarLink({ view, current, levelsSub }: { view: (typeof VIEWS)[number
   );
 }
 
+/** Under the page links: the gig on the pedal, its songs and slots, and when it was loaded. */
+function OnThePedal() {
+  const { gigs, num } = usePedal();
+  const gig = gigs.active ? gigs.list.find((g) => g.id === gigs.active) : undefined;
+  if (!gig) return null;
+  const last = gig.start_slot + Math.max(gig.songs, 1) - 1;
+  const at = gig.loaded ? new Date(gig.loaded.time * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
+  return (
+    <>
+      <div className="navhead">On the pedal</div>
+      <div className="sidecard">
+        <span className="sidecard-name">{gig.name}</span>
+        <span className="mini">
+          {gig.songs === 1 ? "1 song" : `${gig.songs} songs`} · {gig.songs > 1 ? `slots ${num(gig.start_slot)} to ${num(last)}` : `slot ${num(gig.start_slot)}`}
+        </span>
+        {at && <span className="mini">Loaded {at}</span>}
+      </div>
+    </>
+  );
+}
+
 /** The view and the page inside it: "#levels/aux" is ["levels", "aux"]. Both follow the hash. */
 function useHashView(): [View, string, (v: View) => void] {
   const [hash, setHash] = useState(() => location.hash);
@@ -119,6 +141,7 @@ function useHashView(): [View, string, (v: View) => void] {
 function CommandBar({ onSwitch }: { onSwitch: () => void }) {
   const { linked, status, act, model, num } = usePedal();
   const [switching, setSwitching] = useState<string | null>(null); // the pedal being switched to
+  const [toolsOpen, setToolsOpen] = useState(false); // phone width: the tools row under the bar
   const bar = useRef<HTMLElement>(null);
 
   // The bar's height, so the sidebar and sticky panels sit just under it.
@@ -165,6 +188,9 @@ function CommandBar({ onSwitch }: { onSwitch: () => void }) {
     }
   }
   const virtual = !!status?.pedal.virtual;
+  const twoPedals = !!status?.modes && status.modes.length > 1;
+  // At phone width the tools fold behind one button. It shows only when there is a tool to show.
+  const hasTools = twoPedals || !!action || onThisComputer;
 
   return (
     <header ref={bar} className={`cmdbar${virtual ? " virtual" : ""}`}>
@@ -181,8 +207,20 @@ function CommandBar({ onSwitch }: { onSwitch: () => void }) {
         <span className="kbd" aria-hidden="true">Ctrl K</span>
       </button>
       <span className="spacer" />
-      <div className="cmdbar-tools">
-        {status?.modes && status.modes.length > 1 && (
+      {hasTools && (
+        <button
+          type="button"
+          className="icon-button cmdbar-more"
+          aria-label="Pedal and phone"
+          aria-expanded={toolsOpen}
+          aria-controls="cmdbar-tools"
+          onClick={() => setToolsOpen((o) => !o)}
+        >
+          <Icon name="more" />
+        </button>
+      )}
+      <div className={`cmdbar-tools${toolsOpen ? " open" : ""}`} id="cmdbar-tools">
+        {twoPedals && status?.modes && (
           <span className="segmented pedal-switch" role="group" aria-label="Pedal">
             {status.modes.map((m) => (
               <button

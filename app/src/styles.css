@@ -28,22 +28,19 @@
   --engraved: var(--font-sans);
   --body: var(--font-sans);
   --readout: var(--font-mono);
-
-  /* Levels: the Aux in page has its own colour beside the accent of Guitar in. */
-  --c-aux: #5ec8e5;
 }
 
 /* Effect groups: every effect sits on the same surface. The group shows as a small swatch. */
 [data-group] { --plate: var(--c-surface-2); --face-ink: var(--c-text); --face-dim: var(--c-text-muted); --group: var(--c-idle); }
-[data-group="AMP"]        { --group: #9aa1ab; }
-[data-group="CABINET"]    { --group: #b39b78; }
-[data-group="DRIVE"]      { --group: #7fb26f; }
+[data-group="AMP"]        { --group: var(--c-group-amp); }
+[data-group="CABINET"]    { --group: var(--c-group-cab); }
+[data-group="DRIVE"]      { --group: var(--c-group-drive); }
 [data-group="DYNAMICS"]   { --group: #6f9ad0; }
 [data-group="FILTER"]     { --group: #d8b04a; }
 [data-group="MODULATION"] { --group: #a08ad6; }
 [data-group="SFX"]        { --group: #d67a9a; }
 [data-group="DELAY"]      { --group: #c9ccd2; }
-[data-group="REVERB"]     { --group: #5fb3c4; }
+[data-group="REVERB"]     { --group: var(--c-group-reverb); }
 [data-group="PEDAL"]      { --group: #8d949f; }
 [data-group="LOOPER"],
 [data-group="RHYTHM"]     { --group: #e0776d; }
@@ -324,7 +321,7 @@
 }
 .slot:hover { background: var(--c-surface-hover); }
 .slot.is-empty { background: transparent; border-style: dashed; border-color: #2c3037; color: var(--c-text-faint); }
-.slot.is-picked { outline: 2px solid var(--c-accent); outline-offset: -1px; }
+.slot.is-picked { background: var(--c-surface-selected); border-color: var(--c-accent); } /* focus alone draws the outline */
 .slot.is-current { background: var(--c-surface-current); border-color: var(--c-accent-line); }
 .slot .led { position: absolute; top: 9px; right: 9px; }
 .slot-number {
@@ -685,8 +682,14 @@
   font-size: clamp(19px, 1.7vw, 24px); line-height: 1.55; color: var(--c-text);
   background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-lg);
 }
-.lyric { margin: 0; transition: color 0.3s; cursor: pointer; border-radius: var(--r); }
+/* A line of words is a button: Enter or a click carries on from it. */
+.lyric {
+  display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; text-align: left;
+  font: inherit; line-height: inherit; color: inherit; transition: color 0.3s; cursor: pointer; border-radius: var(--r);
+}
 .lyric:hover { background: var(--c-surface-active); }
+.lyric.gap { cursor: default; }
+.lyric.gap:hover { background: none; }
 .stage-lyrics.timed .lyric { color: var(--c-text-muted); }
 .stage-lyrics.timed .lyric.sung { color: var(--c-text-faint); }
 .stage-lyrics.timed .lyric.now { color: var(--c-text-strong); box-shadow: inset 2px 0 0 var(--c-accent); }
@@ -731,7 +734,7 @@
 .songmap-part.kind-solo { --tint: var(--c-bad); }
 .songmap-part.kind-intro, .songmap-part.kind-outro, .songmap-part.kind-part { --tint: var(--c-idle); }
 .songmap-part:hover { background: color-mix(in srgb, var(--tint) 30%, transparent); color: var(--c-text-strong); }
-.songmap-part.past { opacity: 0.45; }
+.songmap-part.past { color: var(--c-text-faint); background: color-mix(in srgb, var(--tint) 8%, transparent); }
 .songmap-part.here {
   background: color-mix(in srgb, var(--tint) 34%, transparent); color: var(--c-text-strong);
   border-top-color: var(--tint);
@@ -1092,7 +1095,6 @@
 .recap-drift::before { content: ""; position: absolute; left: calc(50% - 1px); top: 0; bottom: 0; width: 2px; background: var(--c-border-strong); }
 .recap-drift span { position: absolute; top: 7px; height: 8px; border-radius: 2px; background: var(--c-text-faint); }
 .recap-drift.fast span { background: var(--c-warn); }
-.recap-drift.slow span { background: var(--c-aux); }
 .recap-drift.steady { color: var(--c-ok-text); }
 .recap-changed { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--c-border); }
 .recap-changed h3 { margin: 0 0 10px; font: 500 11px/1 var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-text-muted); }
@@ -1180,7 +1182,7 @@
   font-variant-numeric: tabular-nums; color: var(--c-text-strong); caret-color: var(--c-accent);
   border-radius: var(--r-lg);
 }
-.pair-code::placeholder { color: var(--c-border-hover); }
+.pair-code::placeholder { color: var(--c-text-faint); }
 .pair-name { display: grid; gap: 6px; text-align: left; font-size: var(--fs-sm); color: var(--c-text-muted); }
 .pair-name input { font-size: 16px; min-height: 44px; }
 .pair .button.primary { min-height: 48px; font-size: var(--fs-md); }
@@ -1203,7 +1205,7 @@
 .stage-guitar.switched { color: var(--c-warn); animation: guitar-switch 2.4s var(--ease-out) both; }
 .stage-guitar.switched b { color: var(--c-text-strong); }
 @keyframes guitar-switch { 0%, 30%, 60% { opacity: 1; } 15%, 45% { opacity: 0.3; } }
-.stage-next-guitar { margin-left: 14px; padding: 4px 9px; border: 1px solid #5c4224; border-radius: var(--r-pill); color: var(--c-warn); font: 500 var(--fs-base)/1 var(--font-sans); white-space: nowrap; vertical-align: 4px; }
+.stage-next-guitar { margin-left: 14px; padding: 4px 9px; border: 1px solid var(--c-warn-line); border-radius: var(--r-pill); color: var(--c-warn); font: 500 var(--fs-base)/1 var(--font-sans); white-space: nowrap; vertical-align: 4px; }
 .stage-next-guitar b { font-weight: 600; color: var(--c-text-strong); }
 .setlist-guitar { grid-column: 2; grid-row: 2; margin-top: -2px; font: 500 var(--fs-xs)/1.2 var(--font-sans); color: var(--c-warn); }
 @media (prefers-reduced-motion: reduce) { .stage-guitar.switched { animation: none; } }
@@ -1317,7 +1319,8 @@
 .lm-metrics td small { display: block; margin-top: 3px; font-size: var(--fs-sm); color: var(--c-text-muted); }
 .lm-metrics th small { font: 400 var(--fs-xs)/1 var(--font-sans); letter-spacing: 0; text-transform: none; }
 .lm-metrics .badge { margin-left: 6px; background: var(--c-ok-soft); color: var(--c-ok-text); }
-.lm-metrics .lm-other-rig { opacity: 0.4; }
+.lm-metrics .lm-other-rig { color: var(--c-text-faint); }
+.lm-metrics .badge.lm-other-rig-tag { background: var(--c-surface-3); color: var(--c-text-muted); }
 .lm-versions, .lm-listens, .lm-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .lm-versions > li, .lm-listens > li, .lm-notes > li {
   display: grid; gap: 6px; padding: 10px 12px;
@@ -1352,22 +1355,6 @@
 .lm-decide input { flex: 1 1 auto; min-width: 0; }
 .lm-decide .lm-hint { flex-basis: 100%; }
 
-/* The two Levels pages, one for each cable in the pedal input. Guitar in is marked in the accent,
-   Aux in in its own cyan, on its tab and along the top of the page. */
-.lm-sides { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
-.lm-side-tab {
-  display: grid; gap: 2px; min-width: 200px; padding: 10px 14px; text-decoration: none; color: var(--c-text);
-  background: transparent;
-  border: 1px solid var(--c-border); border-radius: var(--r-lg);
-}
-.lm-side-tab:hover { background: var(--c-surface-3); color: var(--c-text-strong); }
-.lm-side-tab b { font: 600 var(--fs-md)/1.2 var(--font-sans); }
-.lm-side-tab small { font-size: var(--fs-sm); color: var(--c-text-soft); }
-.lm-side-tab[aria-current="page"] { background: var(--c-surface); border-color: var(--c-border-strong); }
-.lm-side-tab.lm-side-guitar[aria-current="page"] { box-shadow: inset 0 2px 0 var(--c-accent); }
-.lm-side-tab.lm-side-aux[aria-current="page"] { box-shadow: inset 0 2px 0 var(--c-aux); }
-.lm-side-tab.lm-side-guitar[aria-current="page"] b { color: var(--c-accent); }
-.lm-side-tab.lm-side-aux[aria-current="page"] b { color: var(--c-aux); }
 .lm-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding-top: 16px; border-top: 1px solid var(--c-border); }
 .lm-side > .lm-rig, .lm-side > .levels, .lm-side > .lm-all-entry { margin-top: 0; }
 .lm-side-head h2 { margin: 0; font: 600 20px/1.2 var(--font-sans); letter-spacing: -0.005em; }

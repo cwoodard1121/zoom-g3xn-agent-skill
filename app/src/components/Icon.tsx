@@ -61,6 +61,7 @@ const GLYPHS = {
   spark: <path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6" />,
   record: <circle cx="12" cy="12" r="6" />,
   sub: <path d="M9 6v6a3 3 0 0 0 3 3h6M15 12l3 3-3 3" />,
+  more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS | keyof typeof GLYPHS;

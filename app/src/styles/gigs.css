@@ -70,7 +70,7 @@ a.gl-gh-note { color: var(--c-accent); }
 .gl-status {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
   padding: 9px 16px; border-bottom: 1px solid var(--c-border);
-  background: #101114; font-size: var(--fs-ui); color: var(--c-text);
+  background: var(--c-surface-well); font-size: var(--fs-ui); color: var(--c-text);
 }
 .gl-no-songs { margin: 0; padding: 18px 16px; }
 
@@ -99,7 +99,7 @@ a.gl-gh-note { color: var(--c-accent); }
 /* The patch picker reads like the mockup's chip: mono, with a faint border. It keeps its chevron. */
 .gl-table select.gl-pick {
   min-height: 26px; font: var(--fw-regular) 12px/1.3 var(--font-mono);
-  background-color: var(--c-surface-inset); border-color: #23262c;
+  background-color: var(--c-surface-inset); border-color: var(--c-border-card);
 }
 .gl-table select.gl-pick:hover { border-color: var(--c-border-hover); }
 
@@ -107,7 +107,7 @@ a.gl-gh-note { color: var(--c-accent); }
 .gl-grip {
   display: inline-flex; align-items: center; justify-content: center;
   width: 24px; height: 28px; padding: 0;
-  border: 0; border-radius: var(--r-xs); background: transparent; color: #7a808a; cursor: grab;
+  border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-grip); cursor: grab;
 }
 .gl-grip:hover { color: var(--c-text-strong); background: var(--c-surface-3); }
 .gl-grip:active { cursor: grabbing; }
@@ -151,6 +151,8 @@ a.gl-gh-note { color: var(--c-accent); }
 .stage .stage-step:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
 .stage .setlist-song:focus-visible { outline: 2px solid var(--c-focus); outline-offset: -2px; }
 .stage .lyric:hover { background: var(--c-surface-3); }
+.stage .lyric.gap:hover { background: none; }
+.stage .lyric:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 0; }
 /* No bright flash on a new song or part: it rises in. */
 :root::view-transition-new(stage-song) { animation: vt-rise 0.45s 0.08s var(--ease-out) both; }
 .stage .songmap.started .songmap-now { animation: stg-in 0.3s var(--ease-out) both; }

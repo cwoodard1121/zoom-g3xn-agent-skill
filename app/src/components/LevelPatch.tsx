@@ -133,7 +133,7 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
   const locked = busy && job.patch === id; // the daemon refuses patch settings while a job works on it
   const recording = job?.kind === "record" && job.patch === id;
   const clip = lm.clips.find((c) => c.name === patch.clip) ?? null;
-  // A measure that played a DI of the other rig reads on another scale: its column is dimmed.
+  // A measure that played a DI of the other rig reads on another scale: its column is greyed and tagged "other rig".
   const otherRig = (clipName: string) => {
     const setup = lm.clips.find((c) => c.name === clipName)?.setup;
     return setup !== undefined && setup !== rig.setup ? "lm-other-rig" : undefined;
@@ -480,6 +480,7 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
                         return (
                           <th key={v.n} scope="col" className={`r ${otherRig(v.measure!.clip) ?? ""}`.trim()}>
                             v{v.n} <small>{v.measure!.clip}</small> {off !== null && Math.abs(off) <= 1 && <span className="badge ok">matched</span>}
+                            {otherRig(v.measure!.clip) && <span className="badge lm-other-rig-tag" title="Measured on the other rig. Its numbers read on another scale.">other rig</span>}
                           </th>
                         );
                       })}

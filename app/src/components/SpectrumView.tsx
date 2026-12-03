@@ -14,7 +14,8 @@ const SPAN = 60; // dB from the top edge to the bottom edge
 // In drawing order: the DI under the versions, the reference over them, the picked version on top.
 const KINDS = ["di", "version", "reference", "picked"] as const;
 type Kind = (typeof KINDS)[number];
-const INK: Record<Kind, string> = { di: "--plate-dim", version: "--vfd", reference: "--go", picked: "--vfd-bright" };
+// The mockup colours: the DI in idle grey, other versions in a darker grey, the picked one in the accent.
+const INK: Record<Kind, string> = { di: "--c-idle", version: "--c-trace-old", reference: "--c-ok", picked: "--c-accent" };
 
 function kindOf(c: LmSpectrum["curves"][number], highlight: number | null): Kind {
   if (c.label === "DI") return "di";
@@ -59,7 +60,7 @@ export function SpectrumView({ spectrum, highlight }: { spectrum: LmSpectrum | n
         pen = true;
       }
       g.strokeStyle = ink(INK[c.kind]);
-      g.globalAlpha = c.kind === "version" ? 0.45 : 1;
+      g.globalAlpha = 1;
       g.lineWidth = c.kind === "picked" ? 2 : 1.5;
       g.stroke();
     }

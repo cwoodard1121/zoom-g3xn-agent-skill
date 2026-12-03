@@ -41,7 +41,7 @@
 }
 .tn-meter-label { white-space: nowrap; }
 .tn-meter-bar { position: relative; height: 4px; border-radius: 2px; background: var(--c-border); overflow: hidden; }
-.tn-meter-bar > span { display: block; height: 100%; border-radius: 2px; background: #6b7280; }
+.tn-meter-bar > span { display: block; height: 100%; border-radius: 2px; background: var(--c-trace-old); }
 .tn-meter.near .tn-meter-bar > span { background: var(--c-warn); }
 .tn-meter.over .tn-meter-bar > span { background: var(--c-bad-fill); }
 .tn-meter-text { font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
@@ -51,7 +51,7 @@
 /* ---------- Tone: the tool row ---------- */
 
 .tn-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.tn-tools-sep { width: 1px; height: 20px; margin: 0 4px; background: #23262c; }
+.tn-tools-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--c-border-card); }
 .tn-ab { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .segmented .tn-ab-key { justify-content: center; min-width: 32px; font-family: var(--font-mono); font-weight: var(--fw-semibold); }
 .segmented .tn-ab-key.empty { border: 1px dashed var(--c-border-hover); color: var(--c-text-faint); }
@@ -79,13 +79,13 @@
   position: relative;
   display: flex; flex-direction: column; gap: var(--sp-2);
   padding: 10px 12px 12px;
-  background: var(--c-surface-2); border: 1px solid #23262c; border-radius: var(--r-lg);
+  background: var(--c-surface-2); border: 1px solid var(--c-border-card); border-radius: var(--r-lg);
   transition: border-color 0.12s, background-color 0.12s;
 }
 .tn-fx:hover { border-color: var(--c-border-hover); }
 .tn-fx.open { border-color: var(--c-accent); background: var(--c-surface-current); }
 .tn-fx-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.tn-grip { flex: none; color: #6b717b; }
+.tn-grip { flex: none; color: var(--c-grip); }
 .tn-group-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--group, var(--c-idle)); }
 .tn-fx-group {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -95,7 +95,7 @@
 /* The name is the button that picks the card. Its ::after covers the card, so a click anywhere picks it. */
 .tn-fx-name {
   min-width: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
-  font: var(--fw-semibold) var(--fs-md)/1.3 var(--font-sans); color: #f1f3f5;
+  font: var(--fw-semibold) var(--fs-md)/1.3 var(--font-sans); color: var(--c-text-bright);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .tn-fx-name::after { content: ""; position: absolute; inset: 0; border-radius: var(--r-lg); }
@@ -115,7 +115,7 @@
 .tn-switch {
   position: relative; z-index: 2; flex: none;
   width: 30px; height: 18px; padding: 0; border-radius: 9px;
-  border: 1px solid #2f333a; background: #1d2025; cursor: pointer;
+  border: 1px solid var(--c-ring); background: var(--c-surface-hover); cursor: pointer;
 }
 .tn-switch::before { content: ""; position: absolute; inset: -8px -6px; }
 .tn-switch > span {
@@ -130,10 +130,11 @@
 .tn-add {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
   min-height: 118px; padding: var(--sp-2);
-  border: 1px dashed #2c3037; border-radius: var(--r-lg); background: transparent;
+  border: 1px dashed var(--c-dash); border-radius: var(--r-lg); background: transparent;
   color: var(--c-text-muted); font: var(--fw-medium) var(--fs-ui)/1.3 var(--font-sans); cursor: pointer;
 }
 .tn-add:hover { border-color: var(--c-border-hover); background: var(--c-surface); color: var(--c-text-strong); }
+.tn-blank-box { min-height: 118px; border: 1px dashed var(--c-dash); border-radius: var(--r-lg); }
 
 /* ---------- Tone: the picked effect's knobs ---------- */
 
@@ -166,7 +167,7 @@
 .tn-knob-track:hover .tn-knob-thumb, .tn-knob-track:focus-visible .tn-knob-thumb { background: var(--c-text-strong); }
 .tn-knob-value {
   text-align: right; white-space: nowrap;
-  font: var(--fw-regular) var(--fs-ui)/1.2 var(--font-mono); font-variant-numeric: tabular-nums; color: #f1f3f5;
+  font: var(--fw-regular) var(--fs-ui)/1.2 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--c-text-bright);
 }
 .tn-knob-suffix { font-size: 12px; color: var(--c-text-faint); }
 .tn-knob.is-disabled .tn-knob-track { cursor: default; }
@@ -230,7 +231,7 @@
 .tn-answer .tn-who { color: var(--c-accent); }
 .tn-msg p { margin: 0; line-height: 1.5; }
 .tn-msg-body { min-width: 0; max-width: 80ch; }
-.tn-answer p { color: #d5d9de; }
+.tn-answer p { color: var(--c-text-3); }
 .tn-answer .working { color: var(--c-text-muted); }
 
 /* ---------- phone width ---------- */
@@ -244,6 +245,7 @@
   .tn-tools .icon-button { width: 40px; height: 40px; }
   .tn-rail-hint { display: none; }
   .tn-add { min-height: 64px; }
+  .tn-blank { display: none; }
   .tn-switch::before { inset: -11px -6px; }
   .tn-panel-tools { flex: 1 1 100%; }
   .tn-panel-tools .button { flex: 1 1 auto; }

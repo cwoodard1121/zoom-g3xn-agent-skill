@@ -100,16 +100,17 @@ export function Lyrics({ entry, clock }: { entry: GigEntry; clock: SongClock }) 
 
   return (
     <section ref={box} className={`stage-lyrics${timed ? " timed" : ""}`} aria-label={`Lyrics for ${entry.song}`} tabIndex={0}>
-      {all.map((l, i) => (
-        <p
-          key={i}
-          className={`lyric${current >= 0 && Math.abs(i - current) <= 1 ? " now" : ""}${current >= 0 && i < current - 1 ? " sung" : ""}`}
-          onClick={() => jump(i)}
-          title="Carry on from here"
-        >
-          {l.text || " "}
-        </p>
-      ))}
+      {all.map((l, i) => {
+        // Every line keeps the "lyric" class: the scroll above finds a line by its place.
+        const cls = `lyric${current >= 0 && Math.abs(i - current) <= 1 ? " now" : ""}${current >= 0 && i < current - 1 ? " sung" : ""}`;
+        // An empty line is only a gap, so it is not a button.
+        if (!l.text.trim()) return <p key={i} className={`${cls} gap`} aria-hidden="true">{" "}</p>;
+        return (
+          <button key={i} type="button" className={cls} onClick={() => jump(i)} title="Carry on from here">
+            {l.text}
+          </button>
+        );
+      })}
     </section>
   );
 }

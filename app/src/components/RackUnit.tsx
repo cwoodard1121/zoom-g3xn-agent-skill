@@ -85,7 +85,7 @@ export function RackUnit({ fx, info, open, onOpen, onToggle }: Props) {
         type="button"
         className="tn-fx-name"
         aria-expanded={open}
-        aria-controls={EFFECT_PANEL_ID}
+        aria-controls={open ? EFFECT_PANEL_ID : undefined}
         onClick={onOpen}
         title={open ? "Close its knobs" : "Show its knobs"}
       >

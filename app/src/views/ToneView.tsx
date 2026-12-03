@@ -91,7 +91,8 @@ export function ToneView() {
   const near = (value: number, max: number) => (value > max ? " over" : value / max > 0.9 ? " near" : "");
 
   return (
-    <section className="tn page" aria-labelledby="tone-name">
+    <section className="tn page" aria-labelledby="tone-title">
+      <h1 className="visually-hidden" id="tone-title">Tone</h1>
       <section className="card tn-patch" aria-label="Patch">
         <div className="tn-patch-name">
           <label htmlFor="tone-name" className="label">Patch name</label>
@@ -232,15 +233,23 @@ export function ToneView() {
               />
             </li>
           ))}
-          {Array.from({ length: free }, (_, i) => (
-            <li className="tn-slot tn-free" key={`blank-${i}`}>
-              <button type="button" className="tn-add" onClick={() => setPanel({ kind: "add" })}>
-                <Icon name="plus" size={16} />
-                {tone.chain.length || i > 0 ? "Add an effect" : "Add the first effect"}
-              </button>
-            </li>
-          ))}
+          {/* One add button on the first free position. The others are plain boxes. */}
+          {Array.from({ length: free }, (_, i) =>
+            i === 0 ? (
+              <li className="tn-slot tn-free" key="add">
+                <button type="button" className="tn-add" onClick={() => setPanel({ kind: "add" })}>
+                  <Icon name="plus" size={16} />
+                  {tone.chain.length ? "Add an effect" : "Add the first effect"}
+                </button>
+              </li>
+            ) : (
+              <li className="tn-slot tn-free tn-blank" key={`blank-${i}`} aria-hidden="true">
+                <span className="tn-blank-box" />
+              </li>
+            ),
+          )}
         </ol>
+        {free > 0 && <p className="visually-hidden">{free === 1 ? "1 free position" : `${free} free positions`}</p>}
       </section>
 
       {picked && opened !== null && (
@@ -293,7 +302,8 @@ function NoTone() {
   else if (status?.connection === "disconnected") text = status.problem || `No pedal yet. Plug the ${model.name} in over USB; it connects by itself.`;
   else if (status?.connection === "released") text = "The pedal is free for other programs. Take it back from the bar above.";
   return (
-    <section className="tn page">
+    <section className="tn page" aria-labelledby="tone-title">
+      <h1 className="visually-hidden" id="tone-title">Tone</h1>
       <div className="empty-state tn-none">
         <p>{text}</p>
       </div>
