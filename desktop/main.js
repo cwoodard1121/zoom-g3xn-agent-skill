@@ -252,7 +252,9 @@ async function open() {
 
 // The sim keeps its own window size and runs beside the real one.
 if (SIM) app.setPath("userData", path.join(app.getPath("userData"), "sim"));
-if (process.platform === "win32") app.setAppUserModelId("g3xn"); // Windows shows toasts under this name
+// Windows shows a toast only for a known app id. The zip has no Start Menu shortcut, so the app's own
+// exe path is the id, as Electron's notification guide says for that case.
+if (process.platform === "win32") app.setAppUserModelId(process.execPath);
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
