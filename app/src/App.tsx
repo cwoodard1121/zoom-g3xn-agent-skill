@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { api } from "./api";
 import type { PedalChoice } from "./api";
 import { ClaudeStrip } from "./components/ClaudeStrip";
 import { GuitarNames } from "./components/Guitar";
+import { Icon } from "./components/Icon";
+import type { IconName } from "./components/Icon";
 import { PairGate, PhoneButton } from "./components/Phone";
 import { TalkSheet } from "./components/Talk";
 import { PedalProvider, usePedal } from "./pedal";
@@ -14,14 +17,21 @@ import { ToneView } from "./views/ToneView";
 import { Tuner } from "./views/Tuner";
 
 const VIEWS = [
-  { id: "tone", label: "Tone" },
-  { id: "library", label: "Patches" },
-  { id: "gigs", label: "Gigs" },
-  { id: "stage", label: "Stage" },
-  { id: "tuner", label: "Tuner" },
-  { id: "levels", label: "Levels" },
-] as const;
+  { id: "tone", label: "Tone", icon: "tone" },
+  { id: "library", label: "Patches", icon: "patches" },
+  { id: "gigs", label: "Gigs", icon: "gigs" },
+  { id: "stage", label: "Stage", icon: "stage" },
+  { id: "tuner", label: "Tuner", icon: "tuner" },
+  { id: "levels", label: "Levels", icon: "levels" },
+] as const satisfies readonly { id: string; label: string; icon: IconName }[];
 type View = (typeof VIEWS)[number]["id"];
+
+/** The pages inside Levels, one per cable in the pedal input, and Record all. */
+const LEVEL_PAGES = [
+  { sub: "guitar", label: "Guitar in" },
+  { sub: "aux", label: "Aux in" },
+  { sub: "record-all", label: "Record all" },
+] as const;
 
 export function App() {
   return (
@@ -34,20 +44,31 @@ export function App() {
 }
 
 function Shell() {
-  const [view, setView] = useHashView();
+  const [view, sub, setView] = useHashView();
   const { lmInstalled } = usePedal();
+  const views = VIEWS.filter((v) => v.id !== "levels" || lmInstalled);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+
+  // Ctrl K (Cmd K on a Mac) opens the page switcher from anywhere, a text box too.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return;
+      e.preventDefault();
+      setSwitcherOpen((o) => !o);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
-    <div className={`shell view-${view}`}>
-      <StatusBar />
-      <nav className="rail" aria-label="Views">
-        {VIEWS.filter((v) => v.id !== "levels" || lmInstalled).map((v) => (
-          <a key={v.id} href={`#${v.id}`} className="rail-link" aria-current={view === v.id ? "page" : undefined}>
-            <span className="rail-led" aria-hidden="true" />
-            {v.label}
-          </a>
+    <div className={`app-shell view-${view}`}>
+      <CommandBar onSwitch={() => setSwitcherOpen(true)} />
+      <nav className="sidebar" aria-label="Pages">
+        {views.map((v) => (
+          <SidebarLink key={v.id} view={v} current={view === v.id} levelsSub={v.id === "levels" && view === "levels" ? sub : null} />
         ))}
       </nav>
-      <main className="main">
+      <main className="main" id="main">
         {view === "tone" && <ToneView />}
         {view === "library" && <Library onTry={() => setView("tone")} />}
         {view === "gigs" && <Gigs onStage={() => setView("stage")} />}
@@ -59,29 +80,57 @@ function Shell() {
       <TalkSheet />
       <GuitarNames />
       <Toasts />
+      <Switcher open={switcherOpen} onClose={() => setSwitcherOpen(false)} lmInstalled={lmInstalled} />
     </div>
   );
 }
 
-function useHashView(): [View, (v: View) => void] {
-  const read = () => {
-    // "#levels/record-all" is a page inside Levels: the view is the part before the slash.
-    const id = location.hash.slice(1).split("/")[0];
-    return (VIEWS.some((v) => v.id === id) ? id : "tone") as View;
-  };
-  const [view, setView] = useState<View>(read);
+function SidebarLink({ view, current, levelsSub }: { view: (typeof VIEWS)[number]; current: boolean; levelsSub: string | null }) {
+  return (
+    <>
+      <a href={`#${view.id}`} className="nav-link" aria-current={current && !levelsSub ? "page" : current ? "true" : undefined}>
+        <Icon name={view.icon} />
+        <span className="nav-label">{view.label}</span>
+      </a>
+      {levelsSub !== null &&
+        LEVEL_PAGES.map((p) => (
+          <a key={p.sub} href={`#levels/${p.sub}`} className="nav-link sub" aria-current={levelsSub === p.sub ? "page" : undefined}>
+            <span className="nav-label">{p.label}</span>
+          </a>
+        ))}
+    </>
+  );
+}
+
+/** The view and the page inside it: "#levels/aux" is ["levels", "aux"]. Both follow the hash. */
+function useHashView(): [View, string, (v: View) => void] {
+  const [hash, setHash] = useState(() => location.hash);
   useEffect(() => {
-    const onHash = () => setView(read());
+    const onHash = () => setHash(location.hash);
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-  return [view, (v) => { location.hash = v; }];
+  const [id, sub = ""] = hash.slice(1).split("/");
+  const view = (VIEWS.some((v) => v.id === id) ? id : "tone") as View;
+  return [view, view === id ? sub : "", (v) => { location.hash = v; }];
 }
 
-/** What the pedal is doing, always in view, so nothing happens to it unannounced. */
-function StatusBar() {
+/** The bar along the top: what the pedal is doing, always in view, so nothing happens to it unannounced. */
+function CommandBar({ onSwitch }: { onSwitch: () => void }) {
   const { linked, status, act, model, num } = usePedal();
   const [switching, setSwitching] = useState<string | null>(null); // the pedal being switched to
+  const bar = useRef<HTMLElement>(null);
+
+  // The bar's height, so the sidebar and sticky panels sit just under it.
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const root = document.documentElement.style;
+    const ro = new ResizeObserver(() => root.setProperty("--cmdbar-h", el.offsetHeight + "px"));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   let light = "off";
   let text = "Can't reach the g3xn daemon. Start it with g3xn-daemon.";
   let action: { label: string; run: () => void } | null = null;
@@ -115,35 +164,160 @@ function StatusBar() {
       text = "Connecting to the pedal…";
     }
   }
+  const virtual = !!status?.pedal.virtual;
 
   return (
-    <header className={`status${status?.pedal.virtual ? " virtual" : ""}`} role="status">
-      <span className={`status-light ${light}`} aria-hidden="true" />
-      <span className="wordmark" aria-hidden="true">G3XN</span>
-      <span className="status-text vfd">{text}</span>
-      {status?.pedal.virtual && <span className="status-badge">Virtual pedal</span>}
-      {status?.modes && status.modes.length > 1 && (
-        <span className="segmented pedal-switch" role="group" aria-label="Pedal">
-          {status.modes.map((m) => (
-            <button
-              key={m.key}
-              aria-pressed={m.key === model.key}
-              title={m.name}
-              disabled={!!switching}
-              onClick={() => m.key !== model.key && pick(m)}
-            >
-              {m.kind === "bass" ? "Bass" : "Guitar"}
-            </button>
-          ))}
-        </span>
-      )}
-      <PhoneButton />
-      {action && (
-        <button className="status-action" onClick={action.run}>
-          {action.label}
-        </button>
-      )}
+    <header ref={bar} className={`cmdbar${virtual ? " virtual" : ""}`}>
+      <div className="brand">
+        <span className={`pedal-light ${light}`} aria-hidden="true" />
+        <span className="brand-mark" aria-hidden="true">G3XN</span>
+      </div>
+      <span className="pedal-text" role="status" title={text}>{text}</span>
+      {virtual && <span className="badge warn status-badge">Virtual pedal</span>}
+      <span className="spacer" />
+      <button type="button" className="cmd" onClick={onSwitch} aria-haspopup="dialog" aria-keyshortcuts="Control+K">
+        <Icon name="search" />
+        <span className="cmd-text">Go to a page</span>
+        <span className="kbd" aria-hidden="true">Ctrl K</span>
+      </button>
+      <span className="spacer" />
+      <div className="cmdbar-tools">
+        {status?.modes && status.modes.length > 1 && (
+          <span className="segmented pedal-switch" role="group" aria-label="Pedal">
+            {status.modes.map((m) => (
+              <button
+                key={m.key}
+                type="button"
+                aria-pressed={m.key === model.key}
+                title={m.name}
+                disabled={!!switching}
+                onClick={() => m.key !== model.key && pick(m)}
+              >
+                {m.kind === "bass" ? "Bass" : "Guitar"}
+              </button>
+            ))}
+          </span>
+        )}
+        <PhoneButton />
+        {action && (
+          <button type="button" className="button" onClick={action.run}>
+            {action.label}
+          </button>
+        )}
+      </div>
     </header>
+  );
+}
+
+type Destination = { key: string; label: string; href: string; icon: IconName; where?: string };
+
+/** Ctrl K: a small list of the pages. Type to narrow it, arrows to move, Enter to go. */
+function Switcher({ open, onClose, lmInstalled }: { open: boolean; onClose: () => void; lmInstalled: boolean }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+
+  const all = useMemo<Destination[]>(() => {
+    const list: Destination[] = VIEWS.filter((v) => v.id !== "levels" || lmInstalled).map((v) => ({
+      key: v.id, label: v.label, href: `#${v.id}`, icon: v.icon,
+    }));
+    if (lmInstalled) {
+      for (const p of LEVEL_PAGES) list.push({ key: `levels/${p.sub}`, label: p.label, href: `#levels/${p.sub}`, icon: "levels", where: "Levels" });
+    }
+    return list;
+  }, [lmInstalled]);
+  const q = query.trim().toLowerCase();
+  const shown = q ? all.filter((d) => `${d.label} ${d.where ?? ""}`.toLowerCase().includes(q)) : all;
+  const at = Math.min(active, Math.max(shown.length - 1, 0));
+
+  useEffect(() => {
+    const d = dialog.current;
+    if (!d) return;
+    if (open && !d.open) {
+      setQuery("");
+      setActive(0);
+      d.showModal();
+      input.current?.focus();
+    } else if (!open && d.open) {
+      d.close();
+    }
+  }, [open]);
+
+  const go = (dest: Destination | undefined) => {
+    if (!dest) return;
+    onClose();
+    location.hash = dest.href.slice(1);
+  };
+
+  // Keys stay inside the switcher, so the Stage page does not step the set behind it.
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    e.stopPropagation();
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      onClose();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (shown.length) setActive((at + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length);
+    } else if (e.key === "Enter" && e.target === input.current) {
+      e.preventDefault();
+      go(shown[at]);
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialog}
+      className="switcher"
+      aria-label="Go to a page"
+      onClose={onClose}
+      onKeyDown={onKeyDown}
+      onClick={(e) => e.target === dialog.current && onClose()}
+    >
+      <div className="switcher-field">
+        <Icon name="search" />
+        <label htmlFor="switcher-input" className="visually-hidden">Go to a page</label>
+        <input
+          ref={input}
+          id="switcher-input"
+          type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="switcher-list"
+          aria-activedescendant={shown[at] ? `switcher-${shown[at].key}` : undefined}
+          autoComplete="off"
+          placeholder="Go to a page"
+          value={query}
+          onChange={(e) => { setQuery(e.target.value); setActive(0); }}
+        />
+        <span className="kbd" aria-hidden="true">Esc</span>
+      </div>
+      {shown.length ? (
+        <ul className="switcher-list" id="switcher-list" role="listbox" aria-label="Pages">
+          {shown.map((d, i) => (
+            <li
+              key={d.key}
+              id={`switcher-${d.key}`}
+              role="option"
+              aria-selected={i === at}
+              className={`switcher-item${i === at ? " active" : ""}`}
+              onMouseMove={() => i !== at && setActive(i)}
+              onClick={() => go(d)}
+            >
+              <Icon name={d.icon} />
+              <span>{d.label}</span>
+              {d.where && <span className="switcher-where">{d.where}</span>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="switcher-none">No page has that name.</p>
+      )}
+      <div className="switcher-foot" aria-hidden="true">
+        <span><span className="kbd">↑</span> <span className="kbd">↓</span> to move</span>
+        <span><span className="kbd">Enter</span> to go</span>
+      </div>
+    </dialog>
   );
 }
 
