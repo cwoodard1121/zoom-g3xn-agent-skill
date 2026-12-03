@@ -741,6 +741,16 @@ export const api = {
       Object.entries(q).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]))}`),
   lmSpectrum: (id: string, versions?: number[]) =>
     call<LmSpectrum>("GET", `/api/levelmatch/patches/${encodeURIComponent(id)}/spectrum${versions?.length ? `?versions=${versions.join(",")}` : ""}`),
+  /** Version n's take through the pedal, as WAV for an <audio> element. `at` (the measure's measured_at)
+   * gives a new take a new URL, because a measure again writes over the same file. */
+  lmTakeUrl: (id: string, n: number, at: number) =>
+    `/api/levelmatch/patches/${encodeURIComponent(id)}/versions/${n}/take?at=${Math.round(at * 1000)}`,
+  /** Listen n's take, as WAV for an <audio> element. */
+  lmListenUrl: (id: string, n: number, at: number) =>
+    `/api/levelmatch/patches/${encodeURIComponent(id)}/listens/${n}/take?at=${Math.round(at * 1000)}`,
+  /** The patch's whole DI clip, as WAV for an <audio> element. The clip's name and recorded_at give a new DI a new URL. */
+  lmDiUrl: (id: string, clip: LmClip) =>
+    `/api/levelmatch/patches/${encodeURIComponent(id)}/di?${new URLSearchParams({ clip: clip.name, at: String(Math.round(clip.recorded_at * 1000)) })}`,
 };
 
 let allEffects: Promise<EffectSummary[]> | null = null;

@@ -1636,6 +1636,11 @@ select { cursor: pointer; }
 .lm-versions .check { margin: 0; font-size: 13px; }
 .lm-listens .vfd { justify-self: start; font-size: 18px; line-height: 1.1; padding: 3px 8px 1px; }
 .lm-notes > li { border-left: 3px solid var(--edge); }
+/* Players for the DI and the takes: full width on a phone, two side by side on a wide screen */
+.lm-players { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 12px; }
+.lm-player { margin: 0; display: grid; gap: 4px; min-width: 0; }
+.lm-player figcaption { font-size: 12.5px; color: var(--ink-dim); }
+.lm-player audio { display: block; width: 100%; max-width: 480px; min-height: 40px; }
 .lm-notes > li > p:first-child, .lm-listens > li > p:first-child, .lm-versions > li > p:first-child { font-size: 12.5px; color: var(--ink-dim); }
 
 /* The decision bar */

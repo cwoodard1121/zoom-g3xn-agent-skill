@@ -1,6 +1,6 @@
 // One patch of the walk-through: where it comes from and where it goes, the plan's seven steps,
-// its DI and the versions played through the pedal, the waveform, the spectra and the numbers,
-// the notes, and the decision bar that approves and saves.
+// its DI and the versions played through the pedal, players for the DI and every take, the waveform,
+// the spectra and the numbers, the notes, and the decision bar that approves and saves.
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type {
@@ -338,6 +338,14 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
           New DI {patch.clip}: v{stale.n} played {stale.measure!.clip}. Play v{stale.n} through again to update the numbers.
         </p>
       )}
+      {(clip || version?.measure) && (
+        <div className="lm-players" role="group" aria-label="Play back">
+          {clip && <Player label={`DI ${clip.name}`} src={api.lmDiUrl(id, clip)} />}
+          {version?.measure && (
+            <Player label={`v${version.n} through the pedal`} src={api.lmTakeUrl(id, version.n, version.measure.measured_at)} />
+          )}
+        </div>
+      )}
       <WaveView
         wave={wave}
         label={waveVersion === null || !version?.measure ? `The DI ${patch.clip ?? ""}`.trim() : `DI ${version.measure.clip} and v${waveVersion}`}
@@ -399,6 +407,7 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
             )}
             {v.why && <p>{v.why}</p>}
             {v.measure?.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
+            {v.measure && <Player label={`v${v.n} through the pedal`} src={api.lmTakeUrl(id, v.n, v.measure.measured_at)} />}
             <label className="check">
               <input
                 type="checkbox"
@@ -425,6 +434,7 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
                   {` · VU ${fixed(l.levels.vu_db)} dB · peak ${fixed(l.levels.peak_db)} dB`}
                 </p>
                 {l.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
+                <Player label={`Listen ${l.n}, you through v${l.version}`} src={api.lmListenUrl(id, l.n, l.measured_at)} />
               </li>
             ))}
           </ul>
@@ -482,6 +492,28 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
         {patch.approved !== null && saveWhy && <p className="lm-hint">{saveWhy}</p>}
       </div>
     </section>
+  );
+}
+
+/** A native player for one take or DI. It loads nothing until you press play, so a long list stays
+ * light on a phone. Pressing play pauses every other player here, so two never sound at once. */
+function Player({ label, src }: { label: string; src: string }) {
+  return (
+    <figure className="lm-player">
+      <figcaption>{label}</figcaption>
+      <audio
+        key={src}
+        controls
+        preload="none"
+        src={src}
+        aria-label={label}
+        onPlay={(e) => {
+          for (const other of document.querySelectorAll<HTMLAudioElement>(".lm-player audio")) {
+            if (other !== e.currentTarget) other.pause();
+          }
+        }}
+      />
+    </figure>
   );
 }
 
