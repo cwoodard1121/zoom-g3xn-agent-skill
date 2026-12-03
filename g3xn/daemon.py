@@ -18,7 +18,8 @@ Clients get live events from the WebSocket at /api/events:
     {"type": "history", "position": 4, "entries": [...]}   the time machine (see history.py)
     {"type": "tuner", "note": "E", "meter": -1}  while the tuner is on
     {"type": "levelmatch", "kind": "job", ...}   level match: its job (and on connect), "level" while it
-                                                 records, "changed" (a patch, or null) and "done"
+                                                 records, "changed" (a patch, or null) and "done" (with
+                                                 `notice`, one line for a phone or desktop notification)
 
 The daemon writes ~/.g3xn/daemon.json while it runs, so g3xn-mcp sends its
 tool calls here instead of opening the port itself.
@@ -55,6 +56,7 @@ from .tracks import Tracks
 from .guitars import FILE as GUITARS_FILE, Guitars
 from .history import History
 from .levelmatch import BUSY as LM_BUSY, LevelMatch
+from .notify import Notifier
 from .patch import Patch
 from .lyrics import LyricsError
 from . import lyrics as lyric_search
@@ -497,6 +499,13 @@ class LmRecordRequest(BaseModel):
     max_seconds: float = 240
 
 
+class LmRecordAllRequest(BaseModel):
+    seconds: float = 30                   # each take, from the first note
+    lead_seconds: float = 4               # the count-in before each take
+    only_missing: bool = True             # leave out the songs that have a DI
+    patches: list[str] | None = None      # these patches in this order (default: the queue)
+
+
 class LmMeasureRequest(BaseModel):
     version: int | None = None
     from_version: int | None = None
@@ -538,7 +547,7 @@ class LmStopRequest(BaseModel):
 def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, gigs_folder=None,
                remote=None, remote_on=False, footswitches=None, chat=None, talk=None, backups_folder=None,
                tracks_folder=None, guitars_file=None, model=None, switch=None, keep_chat=False, gig_sync=None,
-               levelmatch_folder=None, sound=None):
+               levelmatch_folder=None, sound=None, notice=None):
     """announce: write ~/.g3xn/daemon.json so g3xn-mcp finds this daemon.
     model: the pedal this app drives (default: the mode's). One app drives one pedal;
     switch(key): restart on the other pedal (see ModeServer), None = this daemon can't.
@@ -558,7 +567,8 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
     first one is uploaded).
     guitars_file: which guitar each slot's tone is for (None = only until the daemon stops).
     levelmatch_folder: the level match session (None = a temporary folder).
-    sound: level match's sound, (output, input) -> a loop (audio.SoundCard, audio.SimLoop); None = no sound."""
+    sound: level match's sound, (output, input) -> a loop (audio.SoundCard, audio.SimLoop); None = no sound.
+    notice: (text) when a level match job ends, to the phone (a notify.Notifier); None = no notice."""
     remote = remote or Remote()
     footswitches = footswitches or Footswitches()
     if remote.port == port:
@@ -581,7 +591,8 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
         if hub.loop:
             hub.loop.call_soon_threadsafe(tried, view, "levelmatch", reason)
     levelmatch = LevelMatch(levelmatch_folder or tempfile.mkdtemp(prefix="g3xn-levelmatch-"), model, worker.submit,
-                            hub.emit, worker.watch, worker.unwatch, sound, heard, lambda: dict(worker.names))
+                            hub.emit, worker.watch, worker.unwatch, sound, heard, lambda: dict(worker.names),
+                            notice=notice)
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
@@ -1512,6 +1523,25 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
         return await asyncio.to_thread(levelmatch.record, req.clip, req.song, req.patch or None, req.replace,
                                        req.min_seconds, req.quiet_seconds, req.max_seconds)
 
+    @app.post("/api/levelmatch/record_all", tags=["levelmatch"])
+    async def lm_record_all(req: LmRecordAllRequest = LmRecordAllRequest()):
+        """Record a DI for every song in one job, with the guitar in: a count-in, then a take of `seconds`,
+        song after song in queue order (or `patches`). It leaves out ref and, with only_missing, every song
+        that has a DI. Starts a job; each song's progress is in the job events."""
+        return await asyncio.to_thread(levelmatch.record_all, req.seconds, req.lead_seconds, req.only_missing,
+                                       req.patches)
+
+    @app.post("/api/levelmatch/record_all/skip", tags=["levelmatch"])
+    async def lm_record_all_skip():
+        """End Record all's count-in or take now, keep no clip for that song, and go on to the next."""
+        return await asyncio.to_thread(levelmatch.record_all_skip)
+
+    @app.post("/api/levelmatch/record_all/redo", tags=["levelmatch"])
+    async def lm_record_all_redo():
+        """Record a song again: during a take, that song; during a count-in, the song before (its clip is
+        deleted)."""
+        return await asyncio.to_thread(levelmatch.record_all_redo)
+
     @app.post("/api/levelmatch/patches/{pid}/measure", tags=["levelmatch"])
     async def lm_measure(pid: str, request: Request, req: LmMeasureRequest = LmMeasureRequest()):
         """Play the patch's DI through a version and measure the take: `version` again, a new version from
@@ -1730,7 +1760,7 @@ def app_builder(args, port=None):
                          guitars_file=model.guitars_file if real else None, remote=remote,
                          remote_on=was["remote_on"], footswitches=footswitches, chat=chat, keep_chat=True,
                          model=model, switch=change, gig_sync=sync, levelmatch_folder=levelmatch_folder,
-                         sound=sound)
+                         sound=sound, notice=Notifier() if real else None)
         was["emit"] = app.state.emit
         return app
     def close():

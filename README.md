@@ -119,6 +119,10 @@ The **Levels** screen makes each patch as loud as your reference patch, UTB. It 
 
 The setup switch on the screen picks the rig. **One cable** is the swap rig. The BenQ output plays through the aux cable into the pedal input. The pedal comes back in through the Rocksmith adapter. To record a DI, the guitar takes the aux's place in the pedal input. Press **Guitar in** or **Aux in** each time you move the cable. After the monitor dial moves, calibrate again with solve offset. **Two channels** is the split rig. The guitar sits in a Hi-Z mixer channel, and the aux goes into the pedal input. Both channels feed the monitor out, so nothing moves. The split rig needs the Hi-Z gain once: press **Hi-Z gain** with the aux in the Hi-Z channel. Guitar volume at 0 while the pedal plays. That covers Probe, Calibrate and Measure.
 
+**Record all songs** records a DI for every song in one go, with the guitar in. It counts you in, records 30 s from your first note, and moves to the next song. Skip ends a song early and keeps nothing. Redo records the song again, or the one before during the count-in. Stop keeps the songs already done. Songs that have a DI are left out unless you untick that.
+
+When a level match job ends, the app tells you in one line, such as "Record all done: 12 songs, 1 too hot". The phone gets it through ntfy, and the desktop app shows it as a Windows notification. The ntfy topic comes from `~/.g3xn/notify.json` (`{"ntfy": {"server": "https://ntfy.sh", "topic": "your-topic"}}`), else from the notifications project's `config.json`. With no topic, the phone gets nothing. Put `"phone": false` or `"desktop": false` in `~/.g3xn/notify.json` to turn one off, or set `G3XN_NOTIFY=off` to turn both off.
+
 Record every DI with the guitar volume at 9. The session lives in `~/.g3xn/levelmatch`: the DIs, the takes, every version and the plots. The Windows release zip carries level match already. From source, install it with:
 
 ```bash

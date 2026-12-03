@@ -730,6 +730,176 @@ class EngineTest(unittest.TestCase):
         self.assertLess(clip["noise_db"], -60)
         self.assertFalse([p for p in clip["problems"] if p.startswith("the DI has")], clip["problems"])
 
+    # --- record all ---
+
+    def job_now(self):
+        return self.lm.job()["job"] or {}
+
+    def wait_phase(self, pid, phase):
+        """Wait until Record all works on pid in phase "lead" or "recording"."""
+        self.wait_until(lambda: (self.job_now().get("pid"), self.job_now().get("phase")) == (pid, phase))
+
+    def test_record_all_walks_the_queue_in_order(self):
+        self.probe_first()
+        self.record("cant-stop", pid="p106")                       # p106 has a DI already
+        audio.write_wav(os.path.join(self.folder, "di", "are-you-gonna-be-my-girl.wav"), self.guitar[:RATE])
+        self.events.clear()
+        notices = []
+        self.lm.notice = notices.append
+        job = self.lm.record_all(seconds=1, lead_seconds=0)
+        self.assertEqual((job["kind"], job["total"], job["index"], job["pid"]), ("record_all", 2, 0, "p107"))
+        done = self.result(job)
+        songs = done["songs"]
+        self.assertEqual([s["pid"] for s in songs], ["p107", "p120"])  # ref and p106 are left out
+        self.assertEqual([s["clip"] for s in songs], ["are-you-gonna-be-my-girl-2", "other"])
+        self.assertEqual([s["song"] for s in songs], ["Are You Gonna Be My Girl", "OTHER"])
+        for s in songs:
+            self.assertTrue({"pid", "song", "artist", "clip", "peak_db", "too_hot", "skipped", "seconds",
+                             "problems"} <= set(s), s)
+            self.assertFalse(s["too_hot"])
+            self.assertFalse(s["skipped"])
+            self.assertAlmostEqual(s["seconds"], 1.0, delta=0.1)
+            self.assertEqual(self.lm.patch(s["pid"])["clip"], s["clip"])
+            self.assertEqual(self.clips()[s["clip"]]["song"], s["song"])
+        self.assertEqual((done["total"], done["recorded"], done["skipped"], done["too_hot"], done["stopped"]),
+                         (2, 2, 0, 0, False))
+        self.assertEqual(self.lm.patch("p106")["clip"], "cant-stop")
+        jobs = [e["job"] for e in self.events if e["kind"] == "job" and e["job"]]
+        fields = {"index", "total", "pid", "song", "artist", "phase", "seconds_left", "peak_db", "too_hot", "next",
+                  "takes"}
+        for j in jobs:
+            self.assertTrue(fields <= set(j), j)
+        seen = [(j["pid"], j["phase"]) for j in jobs]
+        for step in (("p107", "lead"), ("p107", "recording"), ("p120", "lead"), ("p120", "recording")):
+            self.assertIn(step, seen)
+        lead = next(j for j in jobs if j["pid"] == "p107" and j["phase"] == "lead")
+        self.assertEqual((lead["song"], lead["artist"], lead["next"]["pid"]), ("Are You Gonna Be My Girl", "Jet", "p120"))
+        self.assertTrue(lead["doing"].startswith("next: Are You Gonna Be My Girl by Jet, get ready"), lead["doing"])
+        second = next(j for j in jobs if j["pid"] == "p120")
+        self.assertAlmostEqual(second["peak_db"], songs[0]["peak_db"], delta=0.01)    # the take before
+        self.assertIsNone(second["next"])
+        done_event = [e for e in self.events if e["kind"] == "done"][-1]
+        self.assertEqual(done_event["notice"], "Record all done: 2 songs, 0 too hot")
+        self.assertEqual(notices, ["Record all done: 2 songs, 0 too hot"])
+
+        again = self.result(self.lm.record_all(seconds=1, lead_seconds=0, only_missing=False,
+                                                patches=["p120", "ref", "p106"]))
+        self.assertEqual([(s["pid"], s["clip"]) for s in again["songs"]], [("p120", "other-2"), ("p106", "can-t-stop")])
+
+    def test_record_all_flags_a_hot_take(self):
+        self.probe_first()
+        di = lm_fixtures.synthetic_di(1)
+        self.guitar = di / abs(di).max() * 0.95                     # peaks at -0.4 dBFS
+        song = self.result(self.lm.record_all(seconds=1, lead_seconds=0, patches=["p107"]))["songs"][0]
+        self.assertGreater(song["peak_db"], -1.0)
+        self.assertTrue(song["too_hot"])
+
+    def test_record_all_skip(self):
+        self.probe_first()
+        self.speed, self.guitar = 1, lm_fixtures.synthetic_di(30)
+        job = self.lm.record_all(seconds=30, lead_seconds=30)
+        self.wait_phase("p107", "lead")
+        self.lm.record_all_skip()                                  # ends the lead: no take for p107
+        self.wait_phase("p106", "lead")
+        self.assertEqual(len(self.job_now()["takes"]), 1)
+        self.lm.stop()
+        done = self.result(job)
+        self.assertEqual([(s["pid"], s["clip"], s["skipped"]) for s in done["songs"]], [("p107", None, True)])
+        self.assertTrue(done["stopped"])
+
+        job = self.lm.record_all(seconds=30, lead_seconds=0, patches=["p107", "p106"])
+        self.wait_phase("p107", "recording")
+        self.lm.record_all_skip()                                  # ends the take: nothing kept
+        self.wait_phase("p106", "recording")
+        self.lm.record_all_skip()
+        done = self.result(job)
+        self.assertEqual([(s["pid"], s["clip"], s["skipped"]) for s in done["songs"]],
+                         [("p107", None, True), ("p106", None, True)])
+        self.assertEqual(self.clips(), {})
+        self.assertIsNone(self.lm.patch("p107")["clip"])
+
+    def test_record_all_redo(self):
+        self.probe_first()
+        job = self.lm.record_all(seconds=1, lead_seconds=1.5, patches=["p107", "p106"])
+        self.wait_phase("p107", "lead")
+        with self.assertRaises(PedalError) as ctx:                 # no take to record again yet
+            self.lm.record_all_redo()
+        self.assertEqual(str(ctx.exception), "there's no take to record again yet")
+        self.wait_phase("p106", "lead")
+        first = self.lm.patch("p107")["clip"]
+        self.assertEqual(first, "are-you-gonna-be-my-girl")
+        self.lm.record_all_redo()                                  # in p106's lead: p107 again
+        self.wait_phase("p107", "lead")
+        self.assertIsNone(self.lm.patch("p107")["clip"])
+        self.assertFalse(os.path.exists(os.path.join(self.folder, "di", first + ".wav")))
+        done = self.result(job)
+        self.assertEqual([(s["pid"], s["clip"]) for s in done["songs"]],
+                         [("p107", "are-you-gonna-be-my-girl"), ("p106", "can-t-stop")])
+
+        self.speed, self.guitar = 1, lm_fixtures.synthetic_di(30)
+        job = self.lm.record_all(seconds=30, lead_seconds=0, only_missing=False, patches=["p120"])
+        self.wait_phase("p120", "recording")
+        self.wait_until(lambda: self.lm.gate.seconds > 0.5)
+        old = self.lm.gate
+        self.events.clear()
+        self.lm.record_all_redo()                                  # mid take: the same song again
+        self.wait_until(lambda: self.lm.gate is not old and self.job_now().get("phase") == "recording")
+        self.lm.stop()
+        done = self.result(job)
+        self.assertEqual(done["songs"], [])
+        self.assertTrue(done["stopped"])
+        leads = [e for e in self.events if e["kind"] == "job" and e["job"] and e["job"]["phase"] == "lead"]
+        self.assertEqual([e["job"]["pid"] for e in leads], ["p120"])
+        self.assertIsNone(self.lm.patch("p120")["clip"])
+        self.assertEqual(self.clips(), {"are-you-gonna-be-my-girl": self.clips()["are-you-gonna-be-my-girl"],
+                                        "can-t-stop": self.clips()["can-t-stop"]})
+
+    def test_record_all_stop_keeps_the_songs_done(self):
+        self.probe_first()
+        job = self.lm.record_all(seconds=1, lead_seconds=2)
+        self.wait_phase("p106", "lead")
+        self.assertIsNone(self.lm.stop()["job"])
+        done = self.finish(job)
+        self.assertIsNone(done["error"])
+        self.assertEqual([(s["pid"], s["clip"]) for s in done["result"]["songs"]],
+                         [("p107", "are-you-gonna-be-my-girl")])
+        self.assertTrue(done["result"]["stopped"])
+        self.assertEqual(done["notice"], "Record all stopped: 1 song, 0 too hot")
+        self.assertEqual(self.lm.patch("p107")["clip"], "are-you-gonna-be-my-girl")
+        self.assertIn("are-you-gonna-be-my-girl", self.clips())
+
+    def test_record_all_refusals(self):
+        for call in (self.lm.record_all_skip, self.lm.record_all_redo):
+            with self.assertRaises(PedalError) as ctx:
+                call()
+            self.assertEqual(str(ctx.exception), "Record all is not running")
+        self.lm.set_rig(cable="aux")
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.record_all()
+        self.assertEqual(str(ctx.exception),
+                         "the aux cable is plugged in: plug the guitar into the pedal, then press Guitar in")
+        self.lm.set_rig(cable="guitar")
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.record_all()
+        self.assertEqual(str(ctx.exception), "probe the loop first: the marker is not checked yet")
+        self.probe_first()
+        for options, text in (({"seconds": 0}, "seconds is 1 to 240"), ({"lead_seconds": -1}, "lead_seconds is 0 to 60"),
+                              ({"patches": ["p999"]}, "no patch 'p999' in the walk-through")):
+            with self.assertRaises(ValueError) as ctx:
+                self.lm.record_all(**options)
+            self.assertEqual(str(ctx.exception), text)
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.record_all(patches=["ref"])
+        self.assertEqual(str(ctx.exception), "nothing to record: every song picked has a DI already "
+                                             "(send only_missing=false to record them again)")
+        self.speed, self.guitar = 1, lm_fixtures.synthetic_di(30)
+        job = self.lm.record_all(seconds=30, lead_seconds=0)
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.record_all()
+        self.assertEqual(str(ctx.exception), "level match is busy (record_all): wait, or stop it first")
+        self.lm.stop()
+        self.finish(job)
+
     # --- probe and calibrate ---
 
     def test_probe_passes_on_a_clean_loop(self):

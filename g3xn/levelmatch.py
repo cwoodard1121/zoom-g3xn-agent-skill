@@ -27,14 +27,16 @@ import collections
 import contextlib
 import copy
 import json
+import logging
 import math
 import os
 import re
 import shutil
 import threading
 import time
+import unicodedata
 
-from . import audio, models, service
+from . import audio, models, notify, service
 from . import protocol as P
 from .backups import FILE as BACKUP_FILE, STAMP
 from .patch import MAX_VOLUME, Patch
@@ -135,6 +137,15 @@ HEAVY = "heavy squash: it evens playing out by %.1f to 1"
 NO_BASELINE = "calibrate first: there is no Empty baseline for the squash"
 LATE = "%s %s landed %.2f s late"
 CHANGED_TAKE = "the scratch slot changed during the take: measure again"
+ALL_SECONDS = 240           # the longest take Record all makes
+ALL_LEAD = 60               # the longest lead-in before each take
+NOT_ALL = "Record all is not running"
+NOTHING_TO_RECORD = ("nothing to record: every song picked has a DI already (send only_missing=false to record them "
+                     "again)")
+NO_REDO = "there's no take to record again yet"
+SKIPPED = "skipped"
+
+log = logging.getLogger("g3xn.levelmatch")
 
 
 def fresh_rig():
@@ -148,16 +159,19 @@ class LevelMatch:
     """The walk-through session. Every public method is thread-safe: one lock guards the session,
     and it is never held while the pedal works or sound plays."""
 
-    def __init__(self, folder, model, submit, emit, watch=None, unwatch=None, sound=None, heard=None, names=None):
+    def __init__(self, folder, model, submit, emit, watch=None, unwatch=None, sound=None, heard=None, names=None,
+                 notice=None):
         """folder: the session folder. model: the pedal's models.Model or key. submit: the pedal worker's
         submit(label, fn, touches). emit: sends one event to every client. watch, unwatch: the worker's
         watcher hooks. sound: (output, input) -> a loop (audio.SoundCard or audio.SimLoop), None for no
         sound. heard: (view, reason) when a job changes what the scratch slot plays. names: () -> the
-        name of every pedal slot, {slot: name}."""
+        name of every pedal slot, {slot: name}. notice: (text) once each job ends, with the text the
+        done event carries (notify.message); None sends nothing."""
         self.folder = os.path.abspath(folder)
         self.model = models.get(model)
         self.submit, self.emit, self.watch, self.unwatch = submit, emit, watch, unwatch
-        self.sound, self.heard, self.names = sound, heard, names
+        self.sound, self.heard, self.names, self.notice = sound, heard, names, notice
+        self._control = None            # Record all's skip and redo: {job, command, poke}
         self._lock = threading.RLock()
         self._cable = None              # never kept: the cable can move while the app is closed
         self._job = self._last = None   # the job running now (LmJob), and how the last one ended (LmDone)
@@ -720,10 +734,71 @@ class LevelMatch:
         return self._start("listen", pid, None, self._loop(),
                            lambda job, loop: self._listen(job, loop, pid, n, patch, gate))
 
+    def record_all(self, seconds=30, lead_seconds=4, only_missing=True, patches=None):
+        """Record a DI for every song in one job (an LmJob; result LmRecordAll). It walks the queue in order,
+        or `patches` in the order given, and leaves out ref, removed patches (unless named) and, with
+        only_missing, every patch whose DI exists. For each song: a lead-in of lead_seconds, then a take
+        of `seconds` from the first note, as record() makes one, kept as a clip named from the song and
+        given to that patch. record_all_skip() and record_all_redo() steer it. stop() ends it: the songs
+        done keep their clips, and the take in progress is dropped."""
+        seconds, lead = float(seconds), float(lead_seconds)
+        if not 1 <= seconds <= ALL_SECONDS:
+            raise ValueError("seconds is 1 to %d" % ALL_SECONDS)
+        if not 0 <= lead <= ALL_LEAD:
+            raise ValueError("lead_seconds is 0 to %d" % ALL_LEAD)
+        with self._lock:
+            rig = self.session["rig"]
+            split = rig["setup"] == "split"
+            self._ready(queue=True)
+            self._cable_is("guitar")
+            if rig["probed_at"] is None:
+                raise PedalError(PROBE_FIRST % ("mute" if split else "marker"))
+            if split and rig["hiz_at"] is None:
+                raise PedalError(NO_HIZ)
+            named = patches is not None
+            picked = [self._find(pid) for pid in dict.fromkeys(patches)] if named else self.session["queue"]
+            pids = [p["id"] for p in picked if p["id"] != "ref" and (named or not _removed(p))
+                    and not (only_missing and self._has_di(p))]
+            if not pids:
+                raise PedalError(NOTHING_TO_RECORD)
+            info = dict(setup=rig["setup"], offset_db=0.0 if split else rig["offset_db"])
+            first = dict(self._song_fields(pids, 0), phase="lead", seconds_left=_r1(lead), peak_db=None,
+                         too_hot=None, takes=[])
+            p = self._find(pids[0])
+            first["doing"] = "next: %s, get ready" % _by(p["song"] or p["name"], p["artist"])
+        control = {"job": None, "command": None, "poke": threading.Event()}
+        return self._start("record_all", pids[0], "di", self._loop(),
+                           lambda job, loop: self._record_all(job, loop, control, pids, seconds, lead, info),
+                           fields=first, control=control)
+
+    def record_all_skip(self):
+        """End Record all's lead-in or take now, keep no clip for that song, and go on to the next. {job}."""
+        return self._steer("skip")
+
+    def record_all_redo(self):
+        """Record a song again. During a take: that song, from its lead-in. During a lead-in: the song
+        before, whose clip is deleted and whose patch gets its DI back as it was. {job}."""
+        return self._steer("redo")
+
+    def _steer(self, command):
+        with self._lock:
+            control, job = self._control, self._job
+            if not job or job["kind"] != "record_all" or not control or control["job"] is not job:
+                raise PedalError(NOT_ALL)
+            target = job["index"]
+            if command == "redo" and job["phase"] == "lead":
+                target -= 1
+                if target < 0:
+                    raise PedalError(NO_REDO)
+            control["command"] = (command, target)
+            control["poke"].set()
+            return {"job": copy.deepcopy(job)}
+
     def stop(self, keep=True):
         """End the running job, and wait up to 5 s for it. A record or listen keeps its take so far when
-        keep is true. Every other job, and any job with keep false, ends with the error "stopped" and keeps
-        nothing. {job}: the job still running, else None."""
+        keep is true. Record all with keep true ends with its result: the songs done keep their clips,
+        and the take in progress is dropped. Every other job, and any job with keep false, ends with the
+        error "stopped" and keeps nothing more. {job}: the job still running, else None."""
         with self._lock:
             thread = self._thread if self._job else None
             if thread:
@@ -907,6 +982,11 @@ class LevelMatch:
         self._take(job, loop, gate, marks)
         if self._halt.is_set() and not self._keep:
             raise _Stopped()
+        return self._keep_take(gate, marks, name, pid, info)
+
+    def _keep_take(self, gate, marks, name, pid, info):
+        """Keep the gate's take as the DI clip `name` (an LmClip), cut where the watcher `marks` cut it, with
+        its marks; with pid, it becomes that patch's DI. ValueError when nothing was recorded."""
         take, cut, problems = gate.take(), marks.cut, []
         if cut:
             at = max(0.0, (cut[0] - gate.started) / RATE) if gate.started is not None else 0.0
@@ -1038,18 +1118,163 @@ class LevelMatch:
             self._changed(pid)
             return self.patch(pid)["listens"][-1]
 
+    def _record_all(self, job, loop, control, pids, seconds, lead, info):
+        """Record all's work. rows holds one finished row per song before song k, so a redo in song k's
+        lead-in drops rows[-1] and goes back to k - 1. A row this job kept a clip for carries the patch's DI
+        fields as they were before it (its `before`), so a redo puts them back."""
+        rows, k, stopped = [], 0, False
+        while k < len(pids):
+            pid = pids[k]
+            with self._lock:
+                p = self._find(pid)
+                song = p["song"] or p["name"]
+                patch = self._record_patch(p)
+            self._song(job, pids, k, rows, "lead", lead, "next: %s, get ready" % _by(song, p["artist"]))
+            self._push(patch, "%s, to record the DI for %s" % (patch.name, song))
+            command = self._lead_in(job, control, pids, k, rows, lead, song, p["artist"])
+            if command is None and not self._halt.is_set():
+                gate = audio.TakeGate(min_seconds=seconds, max_seconds=seconds)
+                marks = _Marks(patch, self.model.scratch, info["setup"] == "split")
+                self.gate = gate
+                self._song(job, pids, k, rows, "recording", seconds, "waiting for you to play")
+                self._take(job, loop, gate, marks, cut=control["poke"],
+                           fields=lambda: {"seconds_left": _r1(max(0.0, seconds - gate.seconds)),
+                                           "progress": round(self._overall(k, gate.seconds / seconds, len(pids)), 2)})
+                cut_short = gate.state != "done" and not marks.cut
+                command = self._command(control, k)
+                if command is None and cut_short and not self._halt.is_set():
+                    continue                    # a stale skip or redo ended the take: record the song again
+            if self._halt.is_set():
+                if not self._keep:
+                    raise _Stopped()
+                stopped = True
+                break
+            if command == ("redo", k - 1):
+                self._discard(rows.pop())
+                k -= 1
+                continue
+            if command == ("redo", k):
+                continue
+            if command == ("skip", k):
+                rows.append(_row(pid, song, p["artist"], skipped=True, problems=[SKIPPED]))
+            else:
+                rows.append(self._kept_take(gate, marks, pid, song, p["artist"], info))
+            k += 1
+        public = [_public(r) for r in rows]
+        return {"songs": public, "total": len(pids), "recorded": sum(r["clip"] is not None for r in public),
+                "skipped": sum(r["skipped"] for r in public), "too_hot": sum(bool(r["too_hot"]) for r in public),
+                "stopped": stopped}
+
+    def _lead_in(self, job, control, pids, k, rows, lead, song, artist):
+        """Count down `lead` seconds before song k. The command that ended it early (None: none did)."""
+        end = time.monotonic() + lead
+        while not self._halt.is_set():
+            left = end - time.monotonic()
+            if left <= 0:
+                return None
+            self._progress(job, "next: %s, get ready" % _by(song, artist), self._overall(k, 0.0, len(pids)),
+                           fields={"seconds_left": _r1(left)})
+            if control["poke"].wait(min(0.1, left)):
+                command = self._command(control, k)
+                if command:
+                    return command
+        return None
+
+    def _command(self, control, k):
+        """Take the skip or redo waiting for song k, as (command, index). One for another song is stale and
+        dropped: it was meant for a song that has moved on."""
+        with self._lock:
+            command, control["command"] = control["command"], None
+            control["poke"].clear()
+        if command in (("skip", k), ("redo", k), ("redo", k - 1)):
+            return command
+        return None
+
+    def _kept_take(self, gate, marks, pid, song, artist, info):
+        """Keep song's take as a fresh clip for pid. A take with nothing in it is a row with no clip."""
+        with self._lock:
+            p = self._find(pid)
+            before = {key: copy.deepcopy(p[key]) for key in ("clip", "start_s", "seconds", "stomps")}
+            name = self._fresh_clip(song)
+        try:
+            clip = self._keep_take(gate, marks, name, pid, dict(info, song=song))
+        except ValueError as err:
+            return _row(pid, song, artist, problems=[str(err)])
+        row = _row(pid, song, artist, clip=name, peak_db=clip["peak_db"], too_hot=clip["peak_db"] > notify.HOT_DB,
+                   seconds=clip["seconds"], problems=list(clip["problems"]))
+        row["before"] = before
+        return row
+
+    def _discard(self, row):
+        """Undo a finished row for a redo: delete the clip it kept, and give its patch the DI fields it had."""
+        if row["clip"] is None:
+            return
+        for ext in (".wav", ".json"):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(self._path("di", row["clip"] + ext))
+        with self._lock:
+            self._find(row["pid"]).update(row["before"])
+            self._changed(None, row["pid"])
+
+    def _song(self, job, pids, k, rows, phase, seconds_left, doing):
+        """Record all moves to song k's lead-in or take: the job event goes out at once."""
+        last = rows[-1] if rows else None
+        with self._lock:
+            job.update(self._song_fields(pids, k), patch=pids[k], phase=phase, seconds_left=_r1(seconds_left),
+                       peak_db=last["peak_db"] if last else None, too_hot=last["too_hot"] if last else None,
+                       takes=[_public(r) for r in rows])
+        self._progress(job, doing, self._overall(k, 0.0, len(pids)), force=True)
+
+    def _song_fields(self, pids, k):
+        """The job fields that name song k and the one after it. Hold the lock."""
+        def about(pid):
+            p = self._find(pid)
+            return {"pid": pid, "song": p["song"] or p["name"], "artist": p["artist"]}
+        now = about(pids[k])
+        return dict(now, index=k, total=len(pids), next=about(pids[k + 1]) if k + 1 < len(pids) else None)
+
+    @staticmethod
+    def _overall(k, part, total):
+        return (k + part) / total
+
+    def _record_patch(self, p):
+        """What a DI for p records through: the swap rig's DI patch, or on the split rig p's newest version
+        (for ref its approved one) at patch volume 0. Hold the lock."""
+        if self.session["rig"]["setup"] != "split":
+            return self._di_patch()
+        patch = self._version_patch(p["id"], self._split_version(p))
+        patch.volume = 0
+        return patch
+
+    def _has_di(self, p):
+        return bool(p["clip"]) and os.path.isfile(self._path("di", p["clip"] + ".wav"))
+
+    def _fresh_clip(self, song):
+        """A clip name from the song, as the Levels screen makes one: lowercase words joined by dashes, then
+        -2, -3 and so on while di/ holds that name."""
+        plain = unicodedata.normalize("NFKD", song.lower())
+        base = re.sub(r"[^a-z0-9]+", "-", plain).lstrip("-")[:56].rstrip("-") or "di"
+        name, n = base, 1
+        while os.path.isfile(self._path("di", name + ".wav")):
+            n += 1
+            name = "%s-%d" % (base, n)
+        return name
+
     # --- job plumbing ---
 
-    def _start(self, kind, pid, step, loop, work):
+    def _start(self, kind, pid, step, loop, work, fields=None, control=None):
         """Run work(job, loop) as job `kind` on the engine's own thread, and return the LmJob. step: the plan
-        step it works on. A second job is refused, and its loop closed."""
+        step it works on. fields: more job fields from the start, and control: what steers the job (Record
+        all's). A second job is refused, and its loop closed."""
         with self._lock:
             if self._job:
                 loop.close()
                 raise PedalError(BUSY % self._job["kind"])
             self._jobs += 1
-            job = {"id": self._jobs, "kind": kind, "patch": pid, "doing": "starting", "progress": None,
-                   "started_at": time.time()}
+            job = dict({"id": self._jobs, "kind": kind, "patch": pid, "doing": "starting", "progress": None,
+                        "started_at": time.time()}, **(fields or {}))
+            if control is not None:
+                control["job"], self._control = job, control
             self._job, self._step, self._keep, self._halt = job, step, True, threading.Event()
             self._thread = threading.Thread(target=self._run, args=(job, loop, work), name="level match " + kind,
                                             daemon=True)
@@ -1059,7 +1284,9 @@ class LevelMatch:
             return dict(job)
 
     def _run(self, job, loop, work):
-        """The job thread: run the work, then always end with job null and done."""
+        """The job thread: run the work, then always end with job null and done. The done event and
+        job()["last"] carry `notice`, the one line that says how it ended (notify.message), and notice()
+        gets the same line."""
         result = error = None
         try:
             result = work(job, loop)
@@ -1071,15 +1298,28 @@ class LevelMatch:
             loop.close()
         with self._lock:
             self._job = self._step = None
+            if self._control and self._control["job"] is job:
+                self._control = None
+            about = next(({"name": p["name"], "song": p["song"]} for p in self.session["queue"]
+                          if p["id"] == job["patch"]), None)
             self._last = {"job": dict(job, doing="", progress=1), "result": result, "error": error}
+            self._last["notice"] = notify.message(self._last, about)
             self._emit("job", job=None)
             self._emit("done", **copy.deepcopy(self._last))
+            notice = self._last["notice"]
+        if self.notice:
+            try:
+                self.notice(notice)
+            except Exception:               # a notice never breaks the engine
+                log.exception("the job notice failed")
 
-    def _progress(self, job, doing, progress=None):
-        """Say what the job does now. job() always reads the latest; the event goes out at most twice a second."""
+    def _progress(self, job, doing, progress=None, fields=None, force=False):
+        """Say what the job does now, with any other job fields. job() always reads the latest; the event goes
+        out at most twice a second, or at once with force."""
         with self._lock:
             job.update(doing=doing, progress=None if progress is None else round(min(max(progress, 0.0), 1.0), 2))
-            if self._job is job and time.time() - self._told >= JOB_EVERY:
+            job.update(fields or {})
+            if self._job is job and (force or time.time() - self._told >= JOB_EVERY):
                 self._told = time.time()
                 self._emit("job", job=dict(job))
 
@@ -1278,9 +1518,10 @@ class LevelMatch:
         self._halted()
         return rec, landed, refused[0] if refused else None
 
-    def _take(self, job, loop, gate, marks=None):
-        """Record through the gate until it closes, stop() is pressed, or the record watcher `marks` cuts the
-        take. Emits a level event 4 times a second from the last 250 ms of raw input."""
+    def _take(self, job, loop, gate, marks=None, cut=None, fields=None):
+        """Record through the gate until it closes, stop() is pressed, the record watcher `marks` cuts the
+        take, or the event `cut` is set. Emits a level event 4 times a second from the last 250 ms of raw
+        input. fields: () -> more job fields to say with each block's progress."""
         import numpy as np
 
         from . import sound
@@ -1298,11 +1539,12 @@ class LevelMatch:
                 self._emit("level", db=_r2(sound.rms_db(x)), peak_db=_r2(sound.db(np.max(np.abs(x)))),
                            recording=state == "recording", seconds=_r2(gate.seconds),
                            marks=marks.found(gate.started) if marks else [])
+            more = fields() if fields else None
             if state == "recording":
-                self._progress(job, "recording", gate.seconds * RATE / gate.max)
+                self._progress(job, "recording", gate.seconds * RATE / gate.max, more)
             else:
-                self._progress(job, "waiting for you to play")
-            return state != "done" and not (marks and marks.cut)
+                self._progress(job, "waiting for you to play", None, more)
+            return state != "done" and not (marks and marks.cut) and not (cut and cut.is_set())
         with self._watching(marks):
             loop.record(on_block, stop=self._halt)
 
@@ -1662,6 +1904,26 @@ def _write_and_select(pedal, patch, slot, replace):
 
 def _r2(value):
     return round(float(value), 2)
+
+
+def _r1(value):
+    return round(float(value), 1)
+
+
+def _by(song, artist):
+    """"Sultans of Swing by Dire Straits", or the song alone."""
+    return "%s by %s" % (song, artist) if artist else song
+
+
+def _row(pid, song, artist, clip=None, peak_db=None, too_hot=None, seconds=None, skipped=False, problems=()):
+    """One song of Record all (LmRecordAllSong)."""
+    return {"pid": pid, "song": song, "artist": artist, "clip": clip, "peak_db": peak_db, "too_hot": too_hot,
+            "seconds": seconds, "skipped": skipped, "problems": list(problems)}
+
+
+def _public(row):
+    """A Record all row without what the job keeps for a redo."""
+    return {k: copy.deepcopy(v) for k, v in row.items() if k != "before"}
 
 
 def _check(kind, name, passed, good, bad):

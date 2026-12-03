@@ -224,6 +224,30 @@ class RoutesTest(Calls, unittest.TestCase):
         self.assertAlmostEqual(version["measure"]["metrics"]["vs_di"]["level_db"], 6.0, delta=0.3)
         self.assertIsNone(self.ok("GET", LM + "/job")["job"])
 
+    def test_record_all_routes(self):
+        self.build()
+        for path in ("/record_all/skip", "/record_all/redo"):
+            self.refused("POST", LM + path, {}, 409, "Record all is not running")
+        self.cable("guitar")
+        self.refused("POST", LM + "/record_all", {}, 409, "probe the loop first")
+        self.probe_first()
+        self.refused("POST", LM + "/record_all", {"seconds": 0}, 400, "seconds is 1 to 240")
+        job = self.ok("POST", LM + "/record_all", {"seconds": 1, "lead_seconds": 0, "patches": ["p107", "p120"]})
+        self.assertEqual((job["kind"], job["total"], job["pid"], job["phase"]), ("record_all", 2, "p107", "lead"))
+        done = self.finish(job)
+        self.assertEqual([(s["pid"], s["clip"]) for s in done["result"]["songs"]],
+                         [("p107", "are-you-gonna-be-my-girl"), ("p120", "other")])
+        self.assertEqual(done["notice"], "Record all done: 2 songs, 0 too hot")
+        self.assertEqual(self.ok("GET", LM + "/patches/p120")["clip"], "other")
+        self.refused("POST", LM + "/record_all", {"patches": ["p107", "p120"]}, 409, "nothing to record")
+        self.speed, self.guitar = 1, lm_fixtures.synthetic_di(30)
+        job = self.ok("POST", LM + "/record_all", {"lead_seconds": 30})
+        self.wait_doing("next: Can't Stop")
+        self.assertEqual(self.ok("POST", LM + "/record_all/skip", {})["job"]["kind"], "record_all")
+        self.ok("POST", LM + "/job/stop", {})
+        done = self.finish(job)
+        self.assertEqual([(s["pid"], s["skipped"]) for s in done["result"]["songs"]], [("p106", True)])
+
     def test_wave_and_spectrum_shapes(self):
         self.build()
         self.ready()
