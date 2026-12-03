@@ -8,7 +8,7 @@ Gate: `cd app && npm run build`.
 ## Tasks
 
 - [x] B1. The contract in api.ts, the state, the rail link
-- [ ] B2. Waveform and spectrum canvases
+- [x] B2. Waveform and spectrum canvases
 - [ ] B3. The rig bar
 - [ ] B4. One patch: plan, actions, metrics, versions, notes, decisions
 - [ ] B5. The page: guards, start panel, queue
@@ -61,4 +61,7 @@ None yet.
 
 ## Notes for the next agent
 
-None yet.
+1. `WaveView.tsx` exports `useGlass`, `Paint`, `AXIS` and `tag`. `SpectrumView.tsx` uses them, so neither needs a new file.
+2. B6: `.lm-glass` needs a CSS width and a CSS height. The canvas bitmap follows its CSS size times the pixel ratio. Without a CSS size the canvas grows on every resize.
+3. B6: `SpectrumView` puts its legend in `ul.chips.lm-legend` with `li.chip` items. Each item sets its own text colour inline from the curve's CSS variable. The items have no `data-group`, so `.chip` gives them no plate. Give `.lm-legend .chip` a dark surface.
+4. B4 renders `WaveView` and `SpectrumView` in `LevelPatch` and takes the temporary use out of `views/LevelMatch.tsx`.
