@@ -156,6 +156,9 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
       : clip.setup !== rig.setup ? `${clip.name} was recorded on the ${clip.setup} rig: record it again, or switch the rig back`
       : clip.clipped > 0 ? `${clip.name} clipped while it was recorded: record it again`
       : null);
+  // The cable line on top of the page already says what to plug in: the hints under the buttons leave it out.
+  const guitarCable = cableWhy(lm.cable, "guitar");
+  const auxCable = cableWhy(lm.cable, "aux");
   const listenWhy = split ? "Listen needs the guitar in the pedal: switch the rig to one cable" : cableWhy(lm.cable, "guitar");
   // The newest measure played another DI than the patch has now: its numbers and pictures are of that take.
   const newest = measured[measured.length - 1];
@@ -243,7 +246,7 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
             </button>
             <p className="lm-hint">{split ? "Guitar volume at 9. Stomp the song's switches on the pedal as at a gig." : "Guitar volume at 9."}</p>
           </div>
-          {recordWhy && <p className="lm-hint">{recordWhy}</p>}
+          {recordWhy && recordWhy !== guitarCable && <p className="lm-hint">{recordWhy}</p>}
           {recording && levelmatch.level && (
             <ol className="lm-marks" aria-label="Stomps as they land">
               {levelmatch.level.marks.length === 0 && <li>No stomps yet.</li>}
@@ -261,7 +264,8 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
           </p>
           {clip?.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
 
-          {version && (
+          {version && split && <p className="lm-hint">Listen works on the one-cable rig only.</p>}
+          {version && !split && (
             <div className="lm-row">
               <label className="field">
                 <span>Version</span>
@@ -279,7 +283,6 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
               </button>
             </div>
           )}
-          {version && listenWhy && <p className="lm-hint">Listen: {listenWhy}.</p>}
         </div>
       ) : (
         <div className="lm-actions">
@@ -350,7 +353,7 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
               </button>
             </div>
           )}
-          {version && measureWhy && <p className="lm-hint">Play through: {measureWhy}.</p>}
+          {version && measureWhy && measureWhy !== auxCable && <p className="lm-hint">Play through: {measureWhy}.</p>}
         </div>
       )}
 

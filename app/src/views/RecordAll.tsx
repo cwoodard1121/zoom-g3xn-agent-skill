@@ -54,6 +54,7 @@ export function RecordAll({ lm, onState }: { lm: LevelMatch; onState: (s: LevelM
     again.current = null;
     if (done.error !== null) {
       if (done.error !== "stopped") setError(done.error);
+      setShowResult(false); // the songs list, with the error above it
       return;
     }
     const r = done.result as LmRecordAll;
@@ -76,7 +77,6 @@ export function RecordAll({ lm, onState }: { lm: LevelMatch; onState: (s: LevelM
     again.current = patches ? patches[0] : null;
     try {
       await api.lmRecordAll({ seconds: takeN, lead_seconds: leadN, only_missing: patches ? false : !all, patches });
-      setShowResult(true);
     } catch (e) {
       again.current = null;
       setError(e instanceof ApiError ? e.message : NO_DAEMON);

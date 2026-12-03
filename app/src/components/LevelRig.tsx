@@ -256,11 +256,8 @@ export function AuxRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatc
         </button>
       </div>
       {tone && <p className={`detail-note${tone.passed ? "" : " error"}`} role="status">Test tone: {tone.verdict}.</p>}
-      {(auxWhy || calibrateWhy) && (
-        <p className="lm-hint">
-          {auxWhy ? `Probe and Calibrate: ${auxWhy}.` : `Calibrate: ${calibrateWhy}.`}
-        </p>
-      )}
+      {/* The cable line above the loop already says when the aux cable is not in. */}
+      {!auxWhy && calibrateWhy && <p className="lm-hint">Calibrate: {calibrateWhy}.</p>}
       {split ? (
         <p className="lm-hint">Hi-Z gain, or record a take and calibrate with Gain: both set the playback level</p>
       ) : (
