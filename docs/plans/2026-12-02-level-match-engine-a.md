@@ -12,8 +12,8 @@ Track A ticks its tasks and its side of the interface checklist here. A task is 
 - [x] A4. The session: queue, plan, notes and decisions (`g3xn/levelmatch.py`, `tests/test_levelmatch.py` StoreTest, 24 tests)
 - [x] A5. The jobs: record, probe, Hi-Z gain, calibrate, measure, listen, save (`tests/test_levelmatch.py` EngineTest, 33 tests)
 - [x] A6. Daemon routes and the event (`tests/test_levelmatch_daemon.py`, 21 tests)
-- [ ] A7. MCP tools and the chat (`tests/test_levelmatch_mcp.py`, 9 tests)
-- [ ] A8. Docs, the extra, the release and the whole suite
+- [x] A7. MCP tools and the chat (`tests/test_levelmatch_mcp.py`, 9 tests)
+- [x] A8. Docs, the extra, the release and the whole suite
 
 ## Interface checklist (Track A's side)
 
@@ -42,19 +42,19 @@ A block is ticked here when its Track A route or tool and its named tests are in
 - [x] POST /api/mode (changed)
 - [x] The pedal routes in spec Threads rule 9 (changed)
 - [x] event {"type": "levelmatch", "kind": "job" | "level" | "changed" | "done", ...}
-- [ ] MCP level_match_status
-- [ ] MCP level_match_setup
-- [ ] MCP level_match_patch
-- [ ] MCP level_match_check
-- [ ] MCP level_match_hiz
-- [ ] MCP level_match_record
-- [ ] MCP level_match_listen
-- [ ] MCP level_match_measure
-- [ ] MCP level_match_note
-- [ ] MCP level_match_decisions
-- [ ] MCP level_match_decide
-- [ ] MCP level_match_save
-- [ ] MCP level_match_job
+- [x] MCP level_match_status
+- [x] MCP level_match_setup
+- [x] MCP level_match_patch
+- [x] MCP level_match_check
+- [x] MCP level_match_hiz
+- [x] MCP level_match_record
+- [x] MCP level_match_listen
+- [x] MCP level_match_measure
+- [x] MCP level_match_note
+- [x] MCP level_match_decisions
+- [x] MCP level_match_decide
+- [x] MCP level_match_save
+- [x] MCP level_match_job
 
 ## Deviations
 
@@ -106,3 +106,11 @@ A block is ticked here when its Track A route or tool and its named tests are in
 46. A6, a text the spec does not give: "versions is a list of version numbers: versions=1,3", for a spectrum `versions` that is not a list of numbers.
 47. A6, the daemon's `playing()` and the engine's `heard()` share one helper, `tried(view, source, reason, merge)`. `source_of(request)` reads the `x-g3xn-source` header. `heard()` posts `tried` to the event loop, so live and history events leave in order.
 48. A6, tests. `lm_fixtures.temp_folder` and `backup_folder` also take a test class, so a class's daemon and backup last for the class. `RoutesTest` starts a daemon per test, so the cable starts unsaid in each. `test_rig_and_cable` also checks `GET /devices` on the fake module. `BusyRoutesTest` plays a 30 s synthetic DI at real time and stops the listen after each test. The tests' daemons get footswitches that list no MIDI inputs.
+49. A7, `level_match_patch` sends only the arguments given. `clip=""` sends null (no DI), and `target_slot=0` sends null (none). `show=False` sends `current: false`, which changes nothing.
+50. A7, a text the spec does not give: "kind is probe or calibrate", for `level_match_check` with another kind.
+51. A7, `level_match_job(stop=True)` stops the job and then reads `GET /job`, so it returns `{job, last}` as the spec's table says. With `wait` it waits after the stop. Past `WAIT_SECONDS`, a waiting `level_match_job` returns `{job, last}` with the job still running.
+52. A7, `level_match_setup` with no rig field and no backup returns `GET /api/levelmatch`. A gig goes only with a backup, because the queue needs one.
+53. A7, tests. `ToolsTest` starts a daemon per test with a 30 s synthetic DI at 8 times real time, so the default calibrate excerpt (15 s from 5 s) fits. `use_daemon` also unsets `G3XN_DAEMON`. `test_status_and_setup` also checks `playback_gain_db` and the "no patch" error. `test_listen` records 2 s.
+54. A8, `uv.lock`. The committed lock was older than `pyproject.toml`. It had no `voice` extra, and its project version read 0.1.0. So `uv lock` also adds the voice extra's packages (faster-whisper and what it needs) and the version 0.3.1. Nothing else in the lock changes.
+55. A8, the SKILL.md tools sit in their own "Level match" section with its own table, after "Gigs", because they work only while the app runs.
+56. A6, a test added after review. `test_notes_decisions_save` also loads a gig into slot 3 and locks it. Level match save into slot 3 then answers 409 with the lock text (spec edge case 11). The test count stays 21.

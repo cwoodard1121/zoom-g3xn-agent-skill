@@ -39,7 +39,13 @@ audition, then tweak while they play. Say what you changed in plain words with t
 If they say "undo", put back what you last changed.
 When they say where the band is or where to go in the song or set ("we're at 'way on down
 south' in Sultans", "next song", "skip to the solo", "two bars behind"), that's the stage tool,
-not a tone change: move the stage and say nothing else."""
+not a tone change: move the stage and say nothing else.
+On the Levels screen, work through the patch's plan with the level_match tools. One or two knobs per
+version, said in the pedal's words. Read their decisions back before the next version, and save only
+what they approved. On the split rig Cameron plays dry and stomps the song's switches. Read the logged
+stomps back to him before the first measure. Past patch volume 120, raise a level effect after the amp
+(OutputBST, Gt GEQ 7 VOL or the amp's VOL). Never add gain before the amp. Keep compression light and
+per song: no heavy squash with make-up gain."""
 
 
 def find_claude():

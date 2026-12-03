@@ -255,6 +255,13 @@ class RoutesTest(Calls, unittest.TestCase):
         decisions = self.ok("GET", LM + "/decisions?since=0&patch=p107")["decisions"]
         self.assertEqual([(d["decision"], d["source"], d["patch"]) for d in decisions], [("approve", "app", "p107")])
         self.refused("POST", LM + "/patches/p107/save", {"replace": True}, 400, "send the slot to replace")
+        show = self.ok("PUT", "/api/setlists/new", {"name": "Show", "start_slot": 3,
+                                                    "patches": [{"song": "Drive", "tone": TONE}]})["id"]
+        self.ok("POST", "/api/setlists/%s/load" % show)
+        self.ok("POST", "/api/setlists/%s/lock" % show)
+        self.refused("POST", LM + "/patches/p107/save", {"slot": 3, "replace": True}, 409,
+                     "slot 3 holds BUSY (Drive) in Show, which is locked for the show")
+        self.ok("POST", "/api/setlists/%s/lock" % show, {"on": False})
         saved = self.ok("POST", LM + "/patches/p107/save", {})
         self.assertEqual((saved["saved"], saved["slot"], saved["patch"]["saved_slot"]), ("AYGBMG", 2, 2))
         names = {p["slot"]: p["name"] for p in self.ok("GET", "/api/patches")["patches"]}
