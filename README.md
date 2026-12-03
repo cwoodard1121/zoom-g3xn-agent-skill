@@ -140,7 +140,7 @@ A cable takes the computer's audio output into the pedal input. The pedal output
 
 ### The two rigs
 
-The **One cable** and **Two channels** switch is on the Aux in page too. **One cable** uses one pedal input for both jobs. The guitar goes in to record a DI. The aux cable from the computer goes in to play it back. Each time you move the cable, press the **Guitar in** or **Aux in** button in the cable line at the top of the page. **Two channels** puts the guitar in a Hi-Z mixer channel. The aux cable stays in the pedal input, so nothing moves. Set its playback level once: press **Hi-Z gain** with the aux in the Hi-Z channel, or calibrate with **Gain**.
+The **One cable** and **Two channels** switch is on the Aux in page too. **One cable** uses one pedal input for both jobs. The guitar goes in to record a DI. The aux cable from the computer goes in to play it back. Each Levels page has one cable button under its heading. After you move the cable, press **Guitar in** on the Guitar in page, or **Aux in** on the Aux in page. **Two channels** puts the guitar in a Hi-Z mixer channel. The aux cable stays in the pedal input, so nothing moves. Set its playback level once: press **Hi-Z gain** with the aux in the Hi-Z channel, or calibrate with **Gain**.
 
 ### The steps
 
