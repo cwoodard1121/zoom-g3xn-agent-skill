@@ -1,0 +1,63 @@
+# Track A checklist: level match engine (#9)
+
+Plan: `docs/plans/2026-12-02-level-match-engine.md`. Spec: `docs/specs/2026-12-02-level-match-engine-design.md`.
+
+Track A ticks its tasks and its side of the interface checklist here. A task is ticked once its tests are green, the whole suite passes and the commit is pushed.
+
+## Tasks
+
+- [x] A1. Analysis on synthetic signals (`g3xn/sound.py`, `tests/test_sound.py`, 17 tests)
+- [ ] A2. Audio: WAV files, devices, the gate and the fake loop (`g3xn/audio.py`, `tests/test_audio.py`, 22 tests)
+- [ ] A3. Pedal-side hooks (`g3xn/daemon.py` worker, `g3xn/sim.py`, `g3xn/service.py`, `tests/test_levelmatch_hooks.py`, `tests/lm_fixtures.py`, 9 tests)
+- [ ] A4. The session: queue, plan, notes and decisions (`g3xn/levelmatch.py`, `tests/test_levelmatch.py` StoreTest, 24 tests)
+- [ ] A5. The jobs: record, probe, Hi-Z gain, calibrate, measure, listen, save (`tests/test_levelmatch.py` EngineTest, 33 tests)
+- [ ] A6. Daemon routes and the event (`tests/test_levelmatch_daemon.py`, 21 tests)
+- [ ] A7. MCP tools and the chat (`tests/test_levelmatch_mcp.py`, 9 tests)
+- [ ] A8. Docs, the extra, the release and the whole suite
+
+## Interface checklist (Track A's side)
+
+A block is ticked here when its Track A route or tool and its named tests are in and green.
+
+- [ ] GET /api/levelmatch
+- [ ] GET /api/levelmatch/devices
+- [ ] PUT /api/levelmatch/rig
+- [ ] POST /api/levelmatch/queue
+- [ ] GET /api/levelmatch/decisions?since=&patch=
+- [ ] GET /api/levelmatch/patches/{id}
+- [ ] PUT /api/levelmatch/patches/{id}
+- [ ] POST /api/levelmatch/probe
+- [ ] POST /api/levelmatch/hiz
+- [ ] POST /api/levelmatch/calibrate
+- [ ] POST /api/levelmatch/record
+- [ ] POST /api/levelmatch/patches/{id}/measure
+- [ ] POST /api/levelmatch/patches/{id}/listen
+- [ ] POST /api/levelmatch/patches/{id}/notes
+- [ ] POST /api/levelmatch/patches/{id}/decision
+- [ ] POST /api/levelmatch/patches/{id}/save
+- [ ] GET /api/levelmatch/job
+- [ ] POST /api/levelmatch/job/stop
+- [ ] GET /api/levelmatch/patches/{id}/wave?version=&listen=&columns=
+- [ ] GET /api/levelmatch/patches/{id}/spectrum?versions=1,3
+- [ ] POST /api/mode (changed)
+- [ ] The pedal routes in spec Threads rule 9 (changed)
+- [ ] event {"type": "levelmatch", "kind": "job" | "level" | "changed" | "done", ...}
+- [ ] MCP level_match_status
+- [ ] MCP level_match_setup
+- [ ] MCP level_match_patch
+- [ ] MCP level_match_check
+- [ ] MCP level_match_hiz
+- [ ] MCP level_match_record
+- [ ] MCP level_match_listen
+- [ ] MCP level_match_measure
+- [ ] MCP level_match_note
+- [ ] MCP level_match_decisions
+- [ ] MCP level_match_decide
+- [ ] MCP level_match_save
+- [ ] MCP level_match_job
+
+## Deviations
+
+1. A1, `sound.drift`. The plan's outline says drift "returns end lag minus start lag". Test 9 wants 480 ± 2 for a 480-sample stretch over 60 s. The plain difference reads 456, because the two 3 s window centres sit 57 s apart, not 60 s. So `drift` scales the difference by `len / (len - window)` and returns the drift over the whole excerpt. That is also the number `stretch(take, -drift)` needs.
+2. A1, `sound.align`. A plain argmax of the cross-correlation read 472.6 on test 9. A clock drift smears the peak into a plateau as wide as the drift across one window, and the argmax lands anywhere on it. `align` now returns the centre of the strongest peak: the correlation-weighted mean lag over the run above half its height. A clean delay still reads as its exact sample (test 8).
+3. A1, extra names in `g3xn/sound.py`: `clipped(x)` (samples at or over 0.999, used by `levels`), and `k_weight(x, rate=RATE)` takes the rate that the plan says it refuses. These are Track A internals, not part of the contract.
