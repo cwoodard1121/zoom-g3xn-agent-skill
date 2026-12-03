@@ -3,21 +3,36 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import type {
-  Backup, LevelMatch as LmState, LmCalibration, LmCheck, LmClip, LmHiz, LmJobKind, LmListen, LmProbe, LmTone, LmVersion,
+  Backup, LevelMatch as LmState, LmCalibration, LmCheck, LmClip, LmHiz, LmJobKind, LmListen, LmProbe, LmRecordAll, LmTone,
+  LmVersion,
 } from "../api";
 import { LevelPatch, STATUS } from "../components/LevelPatch";
-import { LevelRig, signed } from "../components/LevelRig";
+import { LevelRig, RECORD_ALL_HREF, signed } from "../components/LevelRig";
 import { usePedal } from "../pedal";
+import { RecordAll } from "./RecordAll";
 
 const BACKUP = "2026-12-02_194655"; // every patch from before the wipe
 const GIG = "HALOWEEN";
 const HAS_WORK = "the walk-through already has work in it";
+
+/** The page inside Levels: "record-all" for "#levels/record-all", "" for the Levels page. It follows the hash. */
+function useSubPage(): string {
+  const read = () => location.hash.slice(1).split("/")[1] ?? "";
+  const [page, setPage] = useState(read);
+  useEffect(() => {
+    const onHash = () => setPage(read());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  return page;
+}
 
 export function LevelMatch() {
   const { linked, status, model, levelmatch, say } = usePedal();
   const [lm, setLm] = useState<LmState | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
   const [rebuilding, setRebuilding] = useState(false); // the start panel, once a queue exists
+  const page = useSubPage();
 
   // Read again on every change. A reply that comes back after a newer read started is dropped:
   // `changed` and `done` arrive together, and an older reply still shows the finished job.
@@ -63,6 +78,23 @@ export function LevelMatch() {
   // The patch on screen: the one picked here, else the session's, else the first in the queue.
   const open = [current, lm?.current].find((id) => id && lm?.queue.some((p) => p.id === id)) ?? lm?.queue[0]?.id ?? null;
 
+  if (page === "record-all") {
+    return (
+      <section aria-labelledby="all-title" className="lm-all">
+        <p><a className="link-button" href="#levels">Back to Levels</a></p>
+        <h1 id="all-title" className="view-title">Record all</h1>
+        <p className="view-sub">A DI for every song, one after another. Guitar in the pedal, guitar volume at 9.</p>
+        {guard ? (
+          <p className="empty vfd">{guard}</p>
+        ) : !lm ? (
+          <p className="empty">Reading the walk-through…</p>
+        ) : (
+          <RecordAll lm={lm} onState={setLm} />
+        )}
+      </section>
+    );
+  }
+
   return (
     <section aria-labelledby="levels-title">
       <h1 id="levels-title" className="view-title">Level match</h1>
@@ -73,6 +105,10 @@ export function LevelMatch() {
         <p className="empty">Reading the walk-through…</p>
       ) : (
         <>
+          <div className="lm-row lm-all-entry">
+            <a className="button primary" href={RECORD_ALL_HREF}>Record all songs</a>
+            <p className="lm-hint">Record a DI for every song in one go, with the guitar in.</p>
+          </div>
           <LevelRig lm={lm} onState={setLm} />
           <div className="levels">
             <div>
@@ -231,6 +267,13 @@ function doneToast(kind: LmJobKind, result: unknown): { text: string; error: boo
       return c.passed
         ? ok(`Calibrated: playback ${signed(c.playback_gain_db)} dB, delay ${c.delay_ms.toFixed(0)} ms.`)
         : failed("Calibrate", c.checks);
+    }
+    case "record_all": {
+      const r = result as LmRecordAll;
+      return {
+        text: `Record all ${r.stopped ? "stopped" : "done"}: ${r.recorded} recorded, ${r.skipped} skipped, ${r.too_hot} too hot.`,
+        error: r.too_hot > 0,
+      };
     }
   }
 }

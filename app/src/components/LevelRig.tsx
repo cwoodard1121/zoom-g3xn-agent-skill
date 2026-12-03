@@ -3,7 +3,7 @@
 // the live input level while a recording or a listen runs.
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { LevelMatch, LmCable, LmClip, LmDevices, LmProbe, LmRigRequest, LmSetup, LmTone } from "../api";
+import type { LevelMatch, LmCable, LmClip, LmDevices, LmJobKind, LmProbe, LmRigRequest, LmSetup, LmTone } from "../api";
 import { usePedal } from "../pedal";
 
 const SETUPS: { setup: LmSetup; label: string }[] = [
@@ -22,6 +22,10 @@ const CHECKS = [
 const METER = Array.from({ length: 30 }, (_, i) => -60 + 2 * i); // each segment's floor, in dBFS
 const NO_GAIN = "calibrate with solve gain first: the playback gain is not solved on this rig";
 const NO_LEVEL = "set the playback level first: measure the Hi-Z gain, or calibrate with solve gain";
+/** Jobs whose Stop keeps the work so far: a record keeps its take, Record all keeps the songs done. */
+const KEEPS: LmJobKind[] = ["record", "record_all"];
+/** The Record all page, inside Levels. */
+export const RECORD_ALL_HREF = "#levels/record-all";
 
 /** A dB number with its sign, and a true minus. */
 export const signed = (x: number, digits = 1) => `${x < 0 ? "−" : "+"}${Math.abs(x).toFixed(digits)}`;
@@ -265,25 +269,31 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
           <span className="meter-bar" aria-hidden="true">
             {job.progress !== null && <span style={{ width: `${Math.min(job.progress, 1) * 100}%` }} />}
           </span>
-          <button className="button" onClick={() => act(() => api.lmStop(job.kind === "record"))}>
-            {job.kind === "record" ? "Stop and keep" : "Cancel"}
+          {job.kind === "record_all" && <a className="button primary" href={RECORD_ALL_HREF}>Open Record all</a>}
+          <button className="button" onClick={() => act(() => api.lmStop(KEEPS.includes(job.kind)))}>
+            {KEEPS.includes(job.kind) ? "Stop and keep" : "Cancel"}
           </button>
         </div>
       )}
 
-      {level && (
-        <div className="lm-meter">
-          <span className="tuner-meter compact" aria-hidden="true">
-            {METER.map((floor) => {
-              const peak = level.peak_db > floor && level.peak_db <= floor + 2;
-              return <span key={floor} className={`seg${level.db > floor ? " lit" : ""}${peak ? " lm-peak" : ""}`} />;
-            })}
-          </span>
-          <span className="vfd">{level.db.toFixed(0)} dBFS</span>
-          <span>{level.recording ? `recording ${level.seconds.toFixed(1)} s` : "waiting for you to play"}</span>
-        </div>
-      )}
+      {level && <LiveMeter level={level} />}
     </section>
+  );
+}
+
+/** The live input level while a take or a listen runs: 30 segments, the dBFS number and the state. */
+export function LiveMeter({ level }: { level: NonNullable<ReturnType<typeof usePedal>["levelmatch"]["level"]> }) {
+  return (
+    <div className="lm-meter">
+      <span className="tuner-meter compact" aria-hidden="true">
+        {METER.map((floor) => {
+          const peak = level.peak_db > floor && level.peak_db <= floor + 2;
+          return <span key={floor} className={`seg${level.db > floor ? " lit" : ""}${peak ? " lm-peak" : ""}`} />;
+        })}
+      </span>
+      <span className="vfd">{level.db.toFixed(0)} dBFS</span>
+      <span>{level.recording ? `recording ${level.seconds.toFixed(1)} s` : "waiting for you to play"}</span>
+    </div>
   );
 }
 

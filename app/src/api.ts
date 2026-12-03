@@ -302,7 +302,7 @@ export type LmSource = "app" | "claude";
 export type LmStepKey = "di" | "calibrate" | "baseline" | "propose" | "versions" | "approve" | "save";
 export type LmStepStatus = "todo" | "doing" | "done" | "skipped";
 export type LmPatchStatus = "todo" | "working" | "approved" | "saved" | "removed";
-export type LmJobKind = "probe" | "hiz" | "tone" | "calibrate" | "record" | "measure" | "listen";
+export type LmJobKind = "probe" | "hiz" | "tone" | "calibrate" | "record" | "measure" | "listen" | "record_all";
 export type LmNoteKind = "proposal" | "finding" | "question" | "note";
 export type LmDecisionKind = "approve" | "deny" | "remove" | "note";
 
@@ -471,7 +471,48 @@ export interface LmJob {
   started_at: number;
 }
 
-export interface LmDone { job: LmJob; result: unknown; error: string | null }
+/** A song in Record all, as asked for and as recorded. */
+export interface LmRecordAllSong {
+  pid: string;
+  song: string;
+  artist: string;
+  clip: string | null; // the DI kept, null when skipped or when nothing was kept
+  peak_db: number | null; // raw dBFS of the take
+  too_hot: boolean | null; // the take peaked over -1 dBFS
+  seconds: number | null;
+  skipped: boolean;
+  problems: string[];
+}
+
+/** The result of a Record all job. A stopped job ends with error null and stopped true. */
+export interface LmRecordAll {
+  songs: LmRecordAllSong[];
+  total: number;
+  recorded: number;
+  skipped: number;
+  too_hot: number;
+  stopped: boolean;
+}
+
+/** A Record all job: LmJob with the song it is on, flat. */
+export interface LmRecordAllJob extends LmJob {
+  kind: "record_all";
+  pid: string;
+  song: string;
+  artist: string;
+  index: number; // 0-based
+  total: number;
+  phase: "lead" | "recording";
+  seconds_left: number; // holds still until the first note
+  next: { pid: string; song: string; artist: string } | null;
+  peak_db: number | null; // of the take before; null before the first and after a skip
+  too_hot: boolean | null;
+  takes: LmRecordAllSong[]; // finished songs; the last one shows only in the result
+}
+
+export const isRecordAll = (job: LmJob | null | undefined): job is LmRecordAllJob => job?.kind === "record_all";
+
+export interface LmDone { job: LmJob; result: unknown; error: string | null; notice?: string }
 
 export interface LmReference {
   patch: "ref";
@@ -574,6 +615,7 @@ export type LmRecordRequest = { clip: string; song?: string; patch?: string; rep
 export type LmMeasureRequest = { version?: number; from_version?: number; changes?: LmChange[]; volume?: number; tone?: Tone;
   why?: string; start_s?: number; seconds?: number };
 export type LmListenRequest = { version?: number; seconds?: number; quiet_seconds?: number };
+export type LmRecordAllRequest = { seconds?: number; lead_seconds?: number; only_missing?: boolean; patches?: string[] | null };
 
 export type LevelMatchEvent =
   | { type: "levelmatch"; kind: "job"; job: LmJob | null }
@@ -723,6 +765,9 @@ export const api = {
   lmTone: () => call<LmJob>("POST", "/api/levelmatch/tone", {}),
   lmCalibrate: (req: LmCalibrateRequest = {}) => call<LmJob>("POST", "/api/levelmatch/calibrate", req),
   lmRecord: (req: LmRecordRequest) => call<LmJob>("POST", "/api/levelmatch/record", req),
+  lmRecordAll: (req: LmRecordAllRequest = {}) => call<LmRecordAllJob>("POST", "/api/levelmatch/record_all", req),
+  lmRecordAllSkip: () => call<{ job: LmRecordAllJob }>("POST", "/api/levelmatch/record_all/skip", {}),
+  lmRecordAllRedo: () => call<{ job: LmRecordAllJob }>("POST", "/api/levelmatch/record_all/redo", {}),
   lmMeasure: (id: string, req: LmMeasureRequest = {}) => call<LmJob>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/measure`, req),
   lmListen: (id: string, req: LmListenRequest = {}) => call<LmJob>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/listen`, req),
   lmNote: (id: string, req: { text: string; kind?: LmNoteKind; version?: number | null }) =>
