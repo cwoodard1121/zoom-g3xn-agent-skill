@@ -33,6 +33,7 @@ import type { SongClock } from "../songclock";
 import { lineFor, partAt, partsOf, songNamed, splitSong, understand, wherePhrase } from "../songmap";
 import { sameTuning, tuningOf } from "../tuning";
 import type { Tuning } from "../tuning";
+import "../styles/gigs.css";
 
 const SEGMENTS = Array.from({ length: 15 }, (_, i) => i - 7);
 // The recording, to play along with. A search, since a gig only knows titles.
@@ -430,11 +431,17 @@ export function Stage() {
 
   if (!gig || !slots.length) {
     return (
-      <section className="stage stage-empty">
-        <h1 className="view-title">Stage</h1>
-        <p className="empty">
-          Load a gig to the pedal and it shows up here, one song at a time. <a href="#gigs">Go to Gigs</a>
-        </p>
+      <section className="page stg-empty" aria-labelledby="stage-title">
+        <header className="page-header">
+          <div>
+            <h1 id="stage-title" className="page-title">Stage</h1>
+            <p className="page-sub">The gig on the pedal, one song at a time, big enough to read from where you stand.</p>
+          </div>
+        </header>
+        <div className="empty-state">
+          <p>Load a gig to the pedal and it shows up here, one song at a time.</p>
+          <a className="button" href="#gigs">Go to Gigs</a>
+        </div>
       </section>
     );
   }
