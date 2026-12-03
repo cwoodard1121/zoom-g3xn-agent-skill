@@ -1,19 +1,30 @@
-// The rig bar: how the rig is wired (one cable or two channels), which cable is in, the sound
-// devices, the loop's numbers, Probe, Hi-Z gain and Calibrate with their checks, the running job and
-// the live input level while a recording or a listen runs.
+// The rig, in three parts. CableBar: which cable is in, with the one button the page needs. AuxRig,
+// on the Aux in page only: how the rig is wired (one cable or two channels), the sound devices, the
+// loop's numbers, Probe, Test tone, Hi-Z gain and Calibrate with their checks. JobBar, on every Levels page:
+// the running job, the live input level while a recording or a listen runs, and Clear the scratch slot.
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { LevelMatch, LmCable, LmClip, LmDevices, LmProbe, LmRigRequest, LmSetup, LmTone } from "../api";
+import type { LevelMatch, LmCable, LmClip, LmDevices, LmJobKind, LmProbe, LmRigRequest, LmSetup, LmTone } from "../api";
 import { usePedal } from "../pedal";
 
 const SETUPS: { setup: LmSetup; label: string }[] = [
   { setup: "swap", label: "One cable" },
   { setup: "split", label: "Two channels" },
 ];
-const CABLES = [
-  { cable: "guitar", label: "Guitar in", toast: "Guitar in. Guitar volume at 9. Record a DI or listen." },
-  { cable: "aux", label: "Aux in", toast: "Aux in. Probe, calibrate or measure." },
-] as const;
+const CABLES = {
+  guitar: {
+    label: "Guitar in",
+    toast: "Guitar in. Guitar volume at 9. Record a DI or listen.",
+    is: "The guitar is in the pedal input.",
+    plug: "Plug the guitar into the pedal input, then press Guitar in.",
+  },
+  aux: {
+    label: "Aux in",
+    toast: "Aux in. Probe, calibrate or play through.",
+    is: "The aux cable is in the pedal input.",
+    plug: "Put the aux cable in the pedal input, then press Aux in.",
+  },
+} as const;
 const CHECKS = [
   { kind: "probe", label: "Probe" },
   { kind: "calibrate", label: "Calibrate" },
@@ -22,6 +33,12 @@ const CHECKS = [
 const METER = Array.from({ length: 30 }, (_, i) => -60 + 2 * i); // each segment's floor, in dBFS
 const NO_GAIN = "calibrate with solve gain first: the playback gain is not solved on this rig";
 const NO_LEVEL = "set the playback level first: measure the Hi-Z gain, or calibrate with solve gain";
+/** Jobs whose Stop keeps the work so far: a record keeps its take, Record all keeps the songs done. */
+const KEEPS: LmJobKind[] = ["record", "record_all"];
+/** In a job error that the Clear the scratch slot button answers. */
+export const CLEAR_ASK = "press Clear the scratch slot";
+/** The Record all page, inside Levels. */
+export const RECORD_ALL_HREF = "#levels/record-all";
 
 /** A dB number with its sign, and a true minus. */
 export const signed = (x: number, digits = 1) => `${x < 0 ? "−" : "+"}${Math.abs(x).toFixed(digits)}`;
@@ -46,7 +63,46 @@ export function cableWhy(cable: LmCable | null, need: "guitar" | "aux"): string 
 export const clipLabel = (c: LmClip, setup: LmSetup) =>
   `${c.name}${c.setup !== setup ? ` (${c.setup} rig)` : c.clipped ? " (clipped)" : ""}`;
 
-export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatch) => void }) {
+/** Which cable is in, for a page that needs `need` in the pedal input. On the one-cable rig: a lit line
+ * when it is in, else what to plug in and the one button that says so. The split rig has no cable to move. */
+export function CableBar({ lm, need, onState }: { lm: LevelMatch; need: "guitar" | "aux"; onState: (s: LevelMatch) => void }) {
+  const { act, levelmatch } = usePedal();
+  const busy = (levelmatch.job ?? lm.job) !== null;
+  const cable = CABLES[need];
+  if (lm.rig.setup === "split") {
+    return (
+      <p className="lm-cable" data-ready="true">
+        <span className="led" aria-hidden="true" />
+        Two channels: the guitar goes to the Hi-Z channel, the aux to the pedal. No cable to move.
+      </p>
+    );
+  }
+  if (lm.cable === need) {
+    return (
+      <p className="lm-cable" data-ready="true">
+        <span className="led" aria-hidden="true" />
+        {cable.is}
+      </p>
+    );
+  }
+  const press = async () => {
+    const s = await act(() => api.lmRig({ cable: need }), () => cable.toast);
+    if (s) onState(s);
+  };
+  return (
+    <div className="lm-cable lm-row" data-ready="false">
+      <p>
+        <span className="led" aria-hidden="true" />
+        {cable.plug}
+      </p>
+      <button className="button primary" disabled={busy} onClick={press}>{cable.label}</button>
+    </div>
+  );
+}
+
+/** The loop through the pedal, on the Aux in page: setup, devices, numbers, Probe, Test tone, Hi-Z
+ * gain and Calibrate, with their checks. */
+export function AuxRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatch) => void }) {
   const { act, levelmatch } = usePedal();
   const [devices, setDevices] = useState<LmDevices | null>(null);
   const [solvePick, setSolvePick] = useState<"gain" | "offset">("offset");
@@ -60,8 +116,7 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
 
   const { rig } = lm;
   const split = rig.setup === "split";
-  const job = levelmatch.job ?? lm.job;
-  const busy = job !== null;
+  const busy = (levelmatch.job ?? lm.job) !== null;
   const setRig = async (req: LmRigRequest, toast?: (s: LevelMatch) => string) => {
     const s = await act(() => api.lmRig(req), toast);
     if (s) onState(s);
@@ -86,20 +141,12 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
   const probeDb = probe && (split ? probe.mute_db : probe.marker_db);
   // The last test tone's verdict, until another job runs.
   const tone = lm.last?.job.kind === "tone" && lm.last.error === null && lm.last.result ? (lm.last.result as LmTone) : null;
-  // The last job found a patch g3xn did not put on the scratch slot. Clear shows only next to that error.
-  const scratchTaken = lm.last?.error?.includes("press Clear the scratch slot") ? lm.last.error : null;
-  const clearScratch = async () => {
-    const done = await act(() => api.lmClearScratch(), (r) =>
-      r.kept ? `Scratch slot ${r.cleared} cleared. The old patch is kept in ${r.kept}.` : `Scratch slot ${r.cleared} cleared.`);
-    if (done) api.levelMatch().then(onState, () => {});
-  };
-  const level = levelmatch.level;
   // The last calibrate failed: Play through waits for one that passes, whatever calibrated_at says.
   const calibrateFailed = rig.checks.some((c) => c.kind === "calibrate" && !c.passed);
 
   return (
     <section className="lm-rig" aria-labelledby="rig-title">
-      <h2 id="rig-title">Rig</h2>
+      <h2 id="rig-title">The loop: pedal out, back in through the aux</h2>
       <div className="lm-row">
         <span className="segmented" role="group" aria-label="Rig setup">
           {SETUPS.map(({ setup, label }) => (
@@ -110,7 +157,7 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
               onClick={() =>
                 setup !== rig.setup &&
                 setRig({ setup }, (s) =>
-                  setup === "swap" ? "One cable. Press Guitar in or Aux in."
+                  setup === "swap" ? "One cable. The Guitar in and Aux in pages each say which cable goes in."
                   : s.rig.hiz_at === null ? "Two channels. Probe, record a take, then calibrate with Gain (or measure the Hi-Z gain)."
                   : "Two channels. Probe, then record.")
               }
@@ -119,20 +166,11 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
             </button>
           ))}
         </span>
-        {split ? (
+        {split && (
           <>
-            <p>Guitar → Hi-Z channel · aux → pedal</p>
             <button className="button" disabled={busy} onClick={() => act(() => api.lmHiz())}>Hi-Z gain</button>
             <span className="vfd">{rig.hiz_gain_db === null ? "not measured" : `${signed(rig.hiz_gain_db)} dB`}</span>
           </>
-        ) : (
-          <span className="segmented" role="group" aria-label="Cable">
-            {CABLES.map(({ cable, label, toast }) => (
-              <button key={cable} aria-pressed={lm.cable === cable} disabled={busy} onClick={() => cable !== lm.cable && setRig({ cable }, () => toast)}>
-                {label}
-              </button>
-            ))}
-          </span>
         )}
       </div>
       {split && (
@@ -220,19 +258,8 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
         </button>
       </div>
       {tone && <p className={`detail-note${tone.passed ? "" : " error"}`} role="status">Test tone: {tone.verdict}.</p>}
-      {scratchTaken && (
-        <div className="lm-row">
-          <p className="detail-note error" role="alert">{scratchTaken}.</p>
-          <button className="button" disabled={busy} title="Write an Empty patch over the scratch slot. The old patch is kept in a file." onClick={clearScratch}>
-            Clear the scratch slot
-          </button>
-        </div>
-      )}
-      {(auxWhy || calibrateWhy) && (
-        <p className="lm-hint">
-          {auxWhy ? `Probe and Calibrate: ${auxWhy}.` : `Calibrate: ${calibrateWhy}.`}
-        </p>
-      )}
+      {/* The cable line above the loop already says when the aux cable is not in. */}
+      {!auxWhy && calibrateWhy && <p className="lm-hint">Calibrate: {calibrateWhy}.</p>}
       {split ? (
         <p className="lm-hint">Hi-Z gain, or record a take and calibrate with Gain: both set the playback level</p>
       ) : (
@@ -258,32 +285,66 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
           );
         })}
       </div>
+    </section>
+  );
+}
 
+/** The running job with its Stop, the live input level, and Clear the scratch slot after the error that
+ * asks for it. On both pages; nothing shows while there is nothing to say. */
+export function JobBar({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatch) => void }) {
+  const { act, levelmatch } = usePedal();
+  const job = levelmatch.job ?? lm.job;
+  const busy = job !== null;
+  const level = levelmatch.level;
+  // The last job found a patch g3xn did not put on the scratch slot. Clear shows only next to that error.
+  const scratchTaken = lm.last?.error?.includes(CLEAR_ASK) ? lm.last.error : null;
+  const clearScratch = async () => {
+    const done = await act(() => api.lmClearScratch(), (r) =>
+      r.kept ? `Scratch slot ${r.cleared} cleared. The old patch is kept in ${r.kept}.` : `Scratch slot ${r.cleared} cleared.`);
+    if (done) api.levelMatch().then(onState, () => {});
+  };
+  if (!job && !level && !scratchTaken) return null;
+
+  return (
+    <section className="lm-rig lm-jobbar" aria-label="The running job">
       {job && (
         <div className="lm-job" role="status">
           <span className="vfd">{job.doing || job.kind}</span>
           <span className="meter-bar" aria-hidden="true">
             {job.progress !== null && <span style={{ width: `${Math.min(job.progress, 1) * 100}%` }} />}
           </span>
-          <button className="button" onClick={() => act(() => api.lmStop(job.kind === "record"))}>
-            {job.kind === "record" ? "Stop and keep" : "Cancel"}
+          {job.kind === "record_all" && <a className="button primary" href={RECORD_ALL_HREF}>Open Record all</a>}
+          <button className="button" onClick={() => act(() => api.lmStop(KEEPS.includes(job.kind)))}>
+            {KEEPS.includes(job.kind) ? "Stop and keep" : "Cancel"}
           </button>
         </div>
       )}
-
-      {level && (
-        <div className="lm-meter">
-          <span className="tuner-meter compact" aria-hidden="true">
-            {METER.map((floor) => {
-              const peak = level.peak_db > floor && level.peak_db <= floor + 2;
-              return <span key={floor} className={`seg${level.db > floor ? " lit" : ""}${peak ? " lm-peak" : ""}`} />;
-            })}
-          </span>
-          <span className="vfd">{level.db.toFixed(0)} dBFS</span>
-          <span>{level.recording ? `recording ${level.seconds.toFixed(1)} s` : "waiting for you to play"}</span>
+      {level && <LiveMeter level={level} />}
+      {scratchTaken && (
+        <div className="lm-row">
+          <p className="detail-note error" role="alert">{scratchTaken}.</p>
+          <button className="button" disabled={busy} title="Write an Empty patch over the scratch slot. The old patch is kept in a file." onClick={clearScratch}>
+            Clear the scratch slot
+          </button>
         </div>
       )}
     </section>
+  );
+}
+
+/** The live input level while a take or a listen runs: 30 segments, the dBFS number and the state. */
+export function LiveMeter({ level }: { level: NonNullable<ReturnType<typeof usePedal>["levelmatch"]["level"]> }) {
+  return (
+    <div className="lm-meter">
+      <span className="tuner-meter compact" aria-hidden="true">
+        {METER.map((floor) => {
+          const peak = level.peak_db > floor && level.peak_db <= floor + 2;
+          return <span key={floor} className={`seg${level.db > floor ? " lit" : ""}${peak ? " lm-peak" : ""}`} />;
+        })}
+      </span>
+      <span className="vfd">{level.db.toFixed(0)} dBFS</span>
+      <span>{level.recording ? `recording ${level.seconds.toFixed(1)} s` : "waiting for you to play"}</span>
+    </div>
   );
 }
 

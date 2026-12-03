@@ -65,7 +65,8 @@ function Shell() {
 
 function useHashView(): [View, (v: View) => void] {
   const read = () => {
-    const id = location.hash.slice(1);
+    // "#levels/record-all" is a page inside Levels: the view is the part before the slash.
+    const id = location.hash.slice(1).split("/")[0];
     return (VIEWS.some((v) => v.id === id) ? id : "tone") as View;
   };
   const [view, setView] = useState<View>(read);

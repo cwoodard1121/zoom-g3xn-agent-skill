@@ -52,7 +52,9 @@ function freshClip(song: string, clips: LmClip[]): string {
   return name;
 }
 
-export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
+/** One patch, as the page shows it. side "guitar": its DI (record, look at it) and Listen. side "aux": what
+ * plays through, Play through and the numbers, the versions, the notes and the decision bar. */
+export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side: "guitar" | "aux" }) {
   const { act, levelmatch, names, num, model } = usePedal();
   const [patch, setPatch] = useState<LmPatch | null>(null);
   const [picked, setPicked] = useState<number | null>(null); // null: the newest version
@@ -78,8 +80,9 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
   const version = versions.find((v) => v.n === picked) ?? versions[versions.length - 1] ?? null;
   const shown = (ticked ?? measured.slice(-2).map((v) => v.n)).filter((n) => measured.some((v) => v.n === n));
 
-  // The waveform: the picked version's take against its DI excerpt, else the patch's DI alone.
-  const waveVersion = version?.measure ? version.n : null;
+  // The waveform: on the Aux in page the picked version's take against its DI excerpt, else (and on the
+  // Guitar in page) the patch's DI alone.
+  const waveVersion = side === "aux" && version?.measure ? version.n : null;
   const waveAt = version?.measure?.measured_at ?? null;
   const diKey = patch?.clip ? `${patch.clip} ${patch.start_s} ${patch.seconds}` : null;
   useEffect(() => {
@@ -100,7 +103,7 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
   const measuredKey = measured.map((v) => v.measure!.measured_at).join(",");
   const referenceAt = lm.reference?.measured_at ?? null;
   useEffect(() => {
-    if (!measuredKey) {
+    if (!measuredKey || side !== "aux") {
       setSpectrum(null);
       return;
     }
@@ -113,7 +116,7 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
     return () => {
       gone = true;
     };
-  }, [id, shownKey, measuredKey, referenceAt]);
+  }, [id, shownKey, measuredKey, referenceAt, side]);
 
   if (!patch) return <p className="empty">Reading the patch…</p>;
 
@@ -144,8 +147,8 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
     : lm.clips.some((c) => c.name === name) ? `there's already a DI called ${name}: pick another name`
     : null;
   const recordWhy = split
-    ? rig.probed_at === null ? "Probe the loop first." : null
-    : rig.probed_at === null ? "Probe the loop first: Aux in, then Probe." : cableWhy(lm.cable, "guitar");
+    ? rig.probed_at === null ? "Probe the loop first, on the Aux in page." : null
+    : rig.probed_at === null ? "Probe the loop first, on the Aux in page: Aux in, then Probe." : cableWhy(lm.cable, "guitar");
   const measureWhy =
     cableWhy(lm.cable, "aux") ??
     (patch.steps.find((s) => s.key === "calibrate")?.status !== "done" ? "calibrate the loop first (aux in, the DI patch)"
@@ -153,6 +156,9 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
       : clip.setup !== rig.setup ? `${clip.name} was recorded on the ${clip.setup} rig: record it again, or switch the rig back`
       : clip.clipped > 0 ? `${clip.name} clipped while it was recorded: record it again`
       : null);
+  // The cable line on top of the page already says what to plug in: the hints under the buttons leave it out.
+  const guitarCable = cableWhy(lm.cable, "guitar");
+  const auxCable = cableWhy(lm.cable, "aux");
   const listenWhy = split ? "Listen needs the guitar in the pedal: switch the rig to one cable" : cableWhy(lm.cable, "guitar");
   // The newest measure played another DI than the patch has now: its numbers and pictures are of that take.
   const newest = measured[measured.length - 1];
@@ -223,117 +229,135 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
         ))}
       </ol>
 
-      <div className="lm-actions">
-        <div className="lm-row">
-          <label className="field">
-            <span>New DI</span>
-            <input value={name} disabled={busy} onChange={(e) => setTyped(e.target.value)} />
-          </label>
-          <button
-            className="button primary"
-            disabled={busy || recordWhy !== null || nameWhy !== null}
-            title={recordWhy ?? nameWhy ?? undefined}
-            onClick={() => act(() => api.lmRecord({ clip: name, song: patch.song, patch: id })).then((j) => j && setTyped(null))}
-          >
-            Record DI
-          </button>
-          <p className="lm-hint">{split ? "Guitar volume at 9. Stomp the song's switches on the pedal as at a gig." : "Guitar volume at 9."}</p>
-        </div>
-        {recordWhy && <p className="lm-hint">{recordWhy}</p>}
-        {recording && levelmatch.level && (
-          <ol className="lm-marks" aria-label="Stomps as they land">
-            {levelmatch.level.marks.length === 0 && <li>No stomps yet.</li>}
-            {levelmatch.level.marks.map((m, i) => (
-              <li key={i}>
-                {m.effect ?? "marker"} {m.on ? "on" : "off"} <span className="vfd">{m.at_s.toFixed(1)} s</span>
-              </li>
-            ))}
-          </ol>
-        )}
-
-        <div className="lm-row">
-          <label className="field">
-            <span>DI</span>
-            <select value={patch.clip ?? ""} disabled={locked} onChange={(e) => change({ clip: e.target.value || null })}>
-              <option value="">No DI</option>
-              {lm.clips.map((c) => <option key={c.name} value={c.name}>{clipLabel(c, rig.setup)}</option>)}
-            </select>
-          </label>
-          <SendField label="Start (s)" type="number" value={String(patch.start_s)} disabled={locked} onSend={(t) => change({ start_s: Number(t) })} />
-          <SendField
-            label="Length (s)"
-            type="number"
-            value={String(patch.seconds)}
-            title="0 plays to the end of the DI"
-            disabled={locked}
-            onSend={(t) => change({ seconds: Number(t) })}
-          />
-          {clip?.setup === "swap" && (
-            <SendField
-              label="Stomp effects"
-              value={patch.stomp_effects.join(", ")}
-              placeholder={v1Chain}
-              title={`The effects the marker stands for, from v1: ${v1Chain}`}
-              disabled={locked}
-              onSend={(t) => change({ stomp_effects: t.split(",").map((s) => s.trim()).filter(Boolean) })}
-            />
-          )}
-          <SendField
-            label="Target slot"
-            type="number"
-            value={patch.target_slot === null ? "" : String(num(patch.target_slot))}
-            title="Empty: the slot it was saved to before, else the next Empty slot"
-            disabled={locked}
-            onSend={(t) => change({ target_slot: t === "" ? null : Number(t) - model.screen_offset })}
-          />
-        </div>
-        {clip?.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
-        {patch.stomps.length > 0 && (
-          <ol className="lm-marks" aria-label="The stomps a measure replays">
-            {patch.stomps.map((s, i) => (
-              <li key={i}>
-                {s.effect} {s.on ? "on" : "off"} <span className="vfd">{s.at_s.toFixed(1)} s</span>
-              </li>
-            ))}
-          </ol>
-        )}
-
-        {version && (
+      {side === "guitar" ? (
+        <div className="lm-actions">
           <div className="lm-row">
             <label className="field">
-              <span>Version</span>
-              <select value={version.n} onChange={(e) => setPicked(Number(e.target.value))}>
-                {[...versions].reverse().map((v) => (
-                  <option key={v.n} value={v.n}>{v.label}{v.measure ? "" : " (not played yet)"}</option>
-                ))}
-              </select>
+              <span>New DI</span>
+              <input value={name} disabled={busy} onChange={(e) => setTyped(e.target.value)} />
             </label>
             <button
               className="button primary"
-              disabled={busy || measureWhy !== null}
-              title={measureWhy ?? undefined}
-              onClick={() => act(() => api.lmMeasure(id, { version: version.n }))}
+              disabled={busy || recordWhy !== null || nameWhy !== null}
+              title={recordWhy ?? nameWhy ?? undefined}
+              onClick={() => act(() => api.lmRecord({ clip: name, song: patch.song, patch: id })).then((j) => j && setTyped(null))}
             >
-              Play through v{version.n}
+              Record DI
             </button>
-            <button
-              className="button"
-              disabled={busy || listenWhy !== null}
-              title={listenWhy ?? undefined}
-              onClick={() => act(() => api.lmListen(id, { version: version.n }))}
-            >
-              Listen
-            </button>
+            <p className="lm-hint">{split ? "Guitar volume at 9. Stomp the song's switches on the pedal as at a gig." : "Guitar volume at 9."}</p>
           </div>
-        )}
-        {version && (measureWhy || (!split && listenWhy)) && (
+          {recordWhy && recordWhy !== guitarCable && <p className="lm-hint">{recordWhy}</p>}
+          {recording && levelmatch.level && (
+            <ol className="lm-marks" aria-label="Stomps as they land">
+              {levelmatch.level.marks.length === 0 && <li>No stomps yet.</li>}
+              {levelmatch.level.marks.map((m, i) => (
+                <li key={i}>
+                  {m.effect ?? "marker"} {m.on ? "on" : "off"} <span className="vfd">{m.at_s.toFixed(1)} s</span>
+                </li>
+              ))}
+            </ol>
+          )}
           <p className="lm-hint">
-            {measureWhy && `Play through: ${measureWhy}.`} {!split && listenWhy && `Listen: ${listenWhy}.`}
+            {clip
+              ? `This song plays the DI ${clip.name}: ${clip.seconds.toFixed(1)} s, peak ${signed(clip.peak_db)} dBFS.`
+              : patch.clip ? `The DI ${patch.clip} is missing. Record it again.` : "No DI yet for this song."}
           </p>
-        )}
-      </div>
+          {clip?.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
 
-      {stale && (
+          {version && split && <p className="lm-hint">Listen works on the one-cable rig only.</p>}
+          {version && !split && (
+            <div className="lm-row">
+              <label className="field">
+                <span>Version</span>
+                <select value={version.n} onChange={(e) => setPicked(Number(e.target.value))}>
+                  {[...versions].reverse().map((v) => <option key={v.n} value={v.n}>{v.label}</option>)}
+                </select>
+              </label>
+              <button
+                className="button"
+                disabled={busy || listenWhy !== null}
+                title={listenWhy ?? "Play the guitar through this version. The app records the level."}
+                onClick={() => act(() => api.lmListen(id, { version: version.n }))}
+              >
+                Listen to v{version.n}
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="lm-actions">
+          <div className="lm-row">
+            <label className="field">
+              <span>DI it plays</span>
+              <select value={patch.clip ?? ""} disabled={locked} onChange={(e) => change({ clip: e.target.value || null })}>
+                <option value="">No DI</option>
+                {lm.clips.map((c) => <option key={c.name} value={c.name}>{clipLabel(c, rig.setup)}</option>)}
+              </select>
+            </label>
+            <SendField label="Start (s)" type="number" value={String(patch.start_s)} disabled={locked} onSend={(t) => change({ start_s: Number(t) })} />
+            <SendField
+              label="Length (s)"
+              type="number"
+              value={String(patch.seconds)}
+              title="0 plays to the end of the DI"
+              disabled={locked}
+              onSend={(t) => change({ seconds: Number(t) })}
+            />
+            {clip?.setup === "swap" && (
+              <SendField
+                label="Stomp effects"
+                value={patch.stomp_effects.join(", ")}
+                placeholder={v1Chain}
+                title={`The effects the marker stands for, from v1: ${v1Chain}`}
+                disabled={locked}
+                onSend={(t) => change({ stomp_effects: t.split(",").map((s) => s.trim()).filter(Boolean) })}
+              />
+            )}
+            <SendField
+              label="Target slot"
+              type="number"
+              value={patch.target_slot === null ? "" : String(num(patch.target_slot))}
+              title="Empty: the slot it was saved to before, else the next Empty slot"
+              disabled={locked}
+              onSend={(t) => change({ target_slot: t === "" ? null : Number(t) - model.screen_offset })}
+            />
+          </div>
+          {clip?.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
+          {patch.stomps.length > 0 && (
+            <ol className="lm-marks" aria-label="The stomps a measure replays">
+              {patch.stomps.map((s, i) => (
+                <li key={i}>
+                  {s.effect} {s.on ? "on" : "off"} <span className="vfd">{s.at_s.toFixed(1)} s</span>
+                </li>
+              ))}
+            </ol>
+          )}
+
+          {version && (
+            <div className="lm-row">
+              <label className="field">
+                <span>Version</span>
+                <select value={version.n} onChange={(e) => setPicked(Number(e.target.value))}>
+                  {[...versions].reverse().map((v) => (
+                    <option key={v.n} value={v.n}>{v.label}{v.measure ? "" : " (not played yet)"}</option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="button primary"
+                disabled={busy || measureWhy !== null}
+                title={measureWhy ?? undefined}
+                onClick={() => act(() => api.lmMeasure(id, { version: version.n }))}
+              >
+                Play through v{version.n}
+              </button>
+            </div>
+          )}
+          {version && measureWhy && measureWhy !== auxCable && <p className="lm-hint">Play through: {measureWhy}.</p>}
+        </div>
+      )}
+
+      {side === "aux" && stale && (
         <p className="lm-hint">
           New DI {patch.clip}: v{stale.n} played {stale.measure!.clip}. Play v{stale.n} through again to update the numbers.
         </p>
@@ -342,77 +366,81 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
         wave={wave}
         label={waveVersion === null || !version?.measure ? `The DI ${patch.clip ?? ""}`.trim() : `DI ${version.measure.clip} and v${waveVersion}`}
       />
-      <SpectrumView spectrum={spectrum} highlight={version?.n ?? null} />
+      {side === "aux" && (
+        <>
+          <SpectrumView spectrum={spectrum} highlight={version?.n ?? null} />
 
-      {measured.length > 0 && (
-        <div className="plan">
-          <h3 className="plan-title">The numbers</h3>
-          <table className="plan-table lm-metrics">
-            <thead>
-              <tr>
-                <th scope="col"><span className="visually-hidden">Reading</span></th>
-                {lm.reference && <th scope="col">Reference <small>{lm.reference.clip}</small></th>}
-                {measured.map((v) => {
-                  const off = v.measure!.metrics.vs_reference_lu;
-                  return (
-                    <th key={v.n} scope="col" className={otherRig(v.measure!.clip)}>
-                      v{v.n} <small>{v.measure!.clip}</small> {off !== null && Math.abs(off) <= 1 && <span className="badge">matched</span>}
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody>
-              {LINES.map((line) => (
-                <tr key={line.label}>
-                  <th scope="row">{line.label} {line.unit && <small>{line.unit}</small>}</th>
-                  {lm.reference && <td>{line.reference?.(lm.reference) ?? "–"}</td>}
-                  {measured.map((v) => {
-                    const m = v.measure!;
-                    const d = m.deltas.vs_previous;
-                    const moved = d && line.change ? line.change(d) : null;
-                    return (
-                      <td key={v.n} className={otherRig(m.clip)}>
-                        {line.value(m.metrics)}
-                        {moved !== null && <small>{signed(moved, line.digits)}</small>}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+          {measured.length > 0 && (
+            <div className="plan">
+              <h3 className="plan-title">The numbers</h3>
+              <table className="plan-table lm-metrics">
+                <thead>
+                  <tr>
+                    <th scope="col"><span className="visually-hidden">Reading</span></th>
+                    {lm.reference && <th scope="col">Reference <small>{lm.reference.clip}</small></th>}
+                    {measured.map((v) => {
+                      const off = v.measure!.metrics.vs_reference_lu;
+                      return (
+                        <th key={v.n} scope="col" className={otherRig(v.measure!.clip)}>
+                          v{v.n} <small>{v.measure!.clip}</small> {off !== null && Math.abs(off) <= 1 && <span className="badge">matched</span>}
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <tbody>
+                  {LINES.map((line) => (
+                    <tr key={line.label}>
+                      <th scope="row">{line.label} {line.unit && <small>{line.unit}</small>}</th>
+                      {lm.reference && <td>{line.reference?.(lm.reference) ?? "–"}</td>}
+                      {measured.map((v) => {
+                        const m = v.measure!;
+                        const d = m.deltas.vs_previous;
+                        const moved = d && line.change ? line.change(d) : null;
+                        return (
+                          <td key={v.n} className={otherRig(m.clip)}>
+                            {line.value(m.metrics)}
+                            {moved !== null && <small>{signed(moved, line.digits)}</small>}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <h3>Versions</h3>
+          <ol className="lm-versions">
+            {[...versions].reverse().map((v) => (
+              <li key={v.n} className={v.n === version?.n ? "is-open" : undefined}>
+                <p>
+                  <b>{v.label}</b> · {v.source === "claude" ? "Claude" : "You"} · {clock(v.made_at)}
+                </p>
+                {v.changed.length > 0 && (
+                  <ul>
+                    {v.changed.map((c, i) => <li key={i} className="vfd">{c}</li>)}
+                  </ul>
+                )}
+                {v.why && <p>{v.why}</p>}
+                {v.measure?.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={shown.includes(v.n)}
+                    disabled={!v.measure}
+                    onChange={(e) => setTicked([...shown.filter((n) => n !== v.n), ...(e.target.checked ? [v.n] : [])])}
+                  />
+                  In the spectrum
+                </label>
+              </li>
+            ))}
+          </ol>
+        </>
       )}
 
-      <h3>Versions</h3>
-      <ol className="lm-versions">
-        {[...versions].reverse().map((v) => (
-          <li key={v.n} className={v.n === version?.n ? "is-open" : undefined}>
-            <p>
-              <b>{v.label}</b> · {v.source === "claude" ? "Claude" : "You"} · {clock(v.made_at)}
-            </p>
-            {v.changed.length > 0 && (
-              <ul>
-                {v.changed.map((c, i) => <li key={i} className="vfd">{c}</li>)}
-              </ul>
-            )}
-            {v.why && <p>{v.why}</p>}
-            {v.measure?.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={shown.includes(v.n)}
-                disabled={!v.measure}
-                onChange={(e) => setTicked([...shown.filter((n) => n !== v.n), ...(e.target.checked ? [v.n] : [])])}
-              />
-              In the spectrum
-            </label>
-          </li>
-        ))}
-      </ol>
-
-      {patch.listens.length > 0 && (
+      {side === "guitar" && patch.listens.length > 0 && (
         <>
           <h3>Listens</h3>
           <ul className="lm-listens">
@@ -431,56 +459,60 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
         </>
       )}
 
-      <h3>Notes</h3>
-      {feed.length === 0 ? (
-        <p className="lm-hint">Claude's proposals and your decisions show here.</p>
-      ) : (
-        <ol className="lm-notes">
-          {feed.map((f, i) => (
-            <li key={i}>
-              <p>
-                <b>{f.said}</b>{f.version !== null && ` · v${f.version}`} · {f.source === "claude" ? "Claude" : "You"} · {clock(f.at)}
-              </p>
-              {f.text && <p>{f.text}</p>}
-            </li>
-          ))}
-        </ol>
-      )}
+      {side === "aux" && (
+        <>
+          <h3>Notes</h3>
+          {feed.length === 0 ? (
+            <p className="lm-hint">Claude's proposals and your decisions show here.</p>
+          ) : (
+            <ol className="lm-notes">
+              {feed.map((f, i) => (
+                <li key={i}>
+                  <p>
+                    <b>{f.said}</b>{f.version !== null && ` · v${f.version}`} · {f.source === "claude" ? "Claude" : "You"} · {clock(f.at)}
+                  </p>
+                  {f.text && <p>{f.text}</p>}
+                </li>
+              ))}
+            </ol>
+          )}
 
-      <div className="lm-decide" role="group" aria-label="Your decision">
-        {version && (
-          <>
-            <button className="button primary" disabled={patch.approved === version.n} onClick={() => decide("approve")}>
-              Approve v{version.n}
+          <div className="lm-decide" role="group" aria-label="Your decision">
+            {version && (
+              <>
+                <button className="button primary" disabled={patch.approved === version.n} onClick={() => decide("approve")}>
+                  Approve v{version.n}
+                </button>
+                <button className="button" onClick={() => decide("deny")}>Deny v{version.n}</button>
+              </>
+            )}
+            <button
+              className="button danger"
+              disabled={patch.saved_slot !== null}
+              title={patch.saved_slot !== null ? `${patch.name} is saved in slot ${num(patch.saved_slot)}` : undefined}
+              onClick={() => decide("remove")}
+            >
+              Remove
             </button>
-            <button className="button" onClick={() => decide("deny")}>Deny v{version.n}</button>
-          </>
-        )}
-        <button
-          className="button danger"
-          disabled={patch.saved_slot !== null}
-          title={patch.saved_slot !== null ? `${patch.name} is saved in slot ${num(patch.saved_slot)}` : undefined}
-          onClick={() => decide("remove")}
-        >
-          Remove
-        </button>
-        <form
-          className="lm-row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (note.trim()) decide("note");
-          }}
-        >
-          <input aria-label="Note" placeholder="Why, or a note for Claude" value={note} onChange={(e) => setNote(e.target.value)} />
-          <button className="button" type="submit" disabled={!note.trim()}>Send note</button>
-        </form>
-        {patch.approved !== null && slot !== null && (
-          <button className="button primary" disabled={busy || saved || saveWhy !== null} title={saveWhy ?? undefined} onClick={save}>
-            {saved ? `Saved in slot ${num(slot)}` : over ? `Save over slot ${num(slot)}` : `Save to slot ${num(slot)}`}
-          </button>
-        )}
-        {patch.approved !== null && saveWhy && <p className="lm-hint">{saveWhy}</p>}
-      </div>
+            <form
+              className="lm-row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (note.trim()) decide("note");
+              }}
+            >
+              <input aria-label="Note" placeholder="Why, or a note for Claude" value={note} onChange={(e) => setNote(e.target.value)} />
+              <button className="button" type="submit" disabled={!note.trim()}>Send note</button>
+            </form>
+            {patch.approved !== null && slot !== null && (
+              <button className="button primary" disabled={busy || saved || saveWhy !== null} title={saveWhy ?? undefined} onClick={save}>
+                {saved ? `Saved in slot ${num(slot)}` : over ? `Save over slot ${num(slot)}` : `Save to slot ${num(slot)}`}
+              </button>
+            )}
+            {patch.approved !== null && saveWhy && <p className="lm-hint">{saveWhy}</p>}
+          </div>
+        </>
+      )}
     </section>
   );
 }
