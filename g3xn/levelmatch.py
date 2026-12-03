@@ -247,7 +247,7 @@ class LevelMatch:
             p = self._find(pid)
             new = copy.deepcopy(p)
             if "song" in fields:
-                new["song"] = str(fields["song"])
+                new["song"] = str(fields["song"] or "")
             if "clip" in fields and fields["clip"] != p["clip"]:
                 self._use_clip(new, fields["clip"])
             for key in ("start_s", "seconds"):
@@ -353,20 +353,21 @@ class LevelMatch:
 
     def slot_for(self, pid, slot=None):
         """The slot a save of pid goes to: `slot`, else its target_slot, else its saved_slot, else 1 for
-        ref, else next_slot(). That last one keeps the set order, so it waits for every earlier queue
-        patch to be saved or removed."""
+        ref, else next_slot(). Without `slot`, a patch that is not saved yet keeps the set order: it
+        waits until every earlier queue patch is saved or removed."""
         with self._lock:
             p = self._find(pid)
             if slot is not None:
                 self._check_slot(pid, slot)
                 return slot
+            queue = self.session["queue"]
+            if p["saved_slot"] is None:
+                for earlier in queue[:queue.index(p)]:
+                    if earlier["saved_slot"] is None and not _removed(earlier):
+                        raise PedalError(ORDER % earlier["id"])
             for own in (p["target_slot"], p["saved_slot"], 1 if pid == "ref" else None):
                 if own is not None:
                     return own
-            queue = self.session["queue"]
-            for earlier in queue[:queue.index(p)]:
-                if earlier["saved_slot"] is None and not _removed(earlier):
-                    raise PedalError(ORDER % earlier["id"])
             free = self.next_slot()
             if free is None:
                 raise PedalError("no Empty slot is left from 2 up: send the slot")
@@ -502,15 +503,16 @@ class LevelMatch:
         return sorted(filter(None, map(self._clip, names)), key=lambda c: c["recorded_at"])
 
     def _clip(self, name):
-        """The LmClip of di/<name>.wav, or None when there is no such clip. A WAV without a .json gets its
-        numbers worked out once and kept in a new .json, as a swap clip at offset 0."""
+        """The LmClip of di/<name>.wav, or None when there is no such clip. A WAV without a .json, or with
+        one that does not load, gets its numbers worked out and kept in a new .json, as a swap clip at
+        offset 0."""
         wav = self._path("di", name + ".wav")
         if not CLIP_NAME.match(name) or not os.path.isfile(wav):
             return None
         try:
             with open(wav[:-4] + ".json", encoding="utf-8") as f:
                 info = json.load(f)
-        except FileNotFoundError:
+        except (FileNotFoundError, ValueError):
             info = _describe(wav)
         if info is None:
             return None
@@ -697,8 +699,9 @@ def _seconds(value):
 
 def _write_and_select(pedal, patch, slot, replace):
     """Write patch into slot and switch to it, as save_to_slot does. A slot cannot be written while
-    the pedal sits on it, so the pedal hops to the scratch slot first."""
-    if pedal.current() == slot:
+    the pedal sits on it, so the pedal hops to the scratch slot first. It hops only when write_patch
+    will not refuse, so a refused save leaves the pedal where it was."""
+    if pedal.current() == slot and not patch.problems() and (replace or pedal.read(slot).name == "Empty"):
         pedal.select(pedal.scratch)
     written = service.write_patch(pedal, patch, slot, replace)
     pedal.select(slot)

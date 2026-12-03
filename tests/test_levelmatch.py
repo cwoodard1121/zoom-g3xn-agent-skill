@@ -421,9 +421,11 @@ class StoreTest(unittest.TestCase):
     def test_save_keeps_set_order(self):
         self.build()
         self.lm.decide("p106", "approve", 1, "", "app")
-        with self.assertRaises(PedalError) as ctx:
-            self.lm.save("p106")
-        self.assertEqual(str(ctx.exception), ORDER)
+        for target in (None, 4):                            # a target_slot does not skip the set order
+            self.lm.set_patch("p106", target_slot=target)
+            with self.assertRaises(PedalError) as ctx:
+                self.lm.save("p106")
+            self.assertEqual(str(ctx.exception), ORDER)
         saved = self.lm.save("p106", slot=3)
         self.assertEqual((saved["saved"], saved["slot"], saved["patch"]["status"]), ("cant stop", 3, "saved"))
         self.assertNotIn("kept", saved)
@@ -435,6 +437,9 @@ class StoreTest(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             self.lm.save("p107", replace=True)
         self.assertEqual(str(ctx.exception), "send the slot to replace")
+        with self.assertRaises(PedalError):
+            self.lm.save("p107", slot=3)                                     # slot 3 holds cant stop
+        self.assertEqual(self.vp.current, 3)                                 # a refused save never moves the pedal
         saved = self.lm.save("p107", slot=3, replace=True)                  # the pedal sits on slot 3
         self.assertEqual(Patch.load(saved["kept"]).name, "cant stop")
         self.assertEqual(self.vp.current, 3)
@@ -471,6 +476,9 @@ class StoreTest(unittest.TestCase):
         self.assertEqual((clip["offset_db"], clip["clipped"], clip["setup"], clip["problems"], clip["song"],
                           clip["marks"]), (0.0, 0, "swap", [], "", []))
         self.assertTrue(os.path.isfile(os.path.join(self.folder, "di", "under-the-bridge.json")))
+        self.assertEqual(self.make().state()["clips"], clips)
+        with open(os.path.join(self.folder, "di", "under-the-bridge.json"), "w") as f:
+            f.write("{not json")                                             # a damaged .json is worked out again
         self.assertEqual(self.make().state()["clips"], clips)
 
     def test_unavailable_without_sound_or_on_bass(self):
