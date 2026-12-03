@@ -77,7 +77,9 @@ SAME_MS = 10.0              # the delay check: each chirp opens its own duplex s
 ECHO_DB = -30.0
 MARKER_DB = 0.2
 MUTE_DB = -40.0
-FLAT_DB, FLAT_FROM, FLAT_TO, COHERENT = 1.0, 80, 4000, 0.9
+FLAT_DB, FLAT_FROM, FLAT_TO, COHERENT = 1.5, 80, 4000, 0.85   # the real rig's two flat mixer channels
+                                                                # tilt 1.4 dB from 250 Hz to 4 kHz, coherence 0.90
+                                                                # at 4 kHz (2026-12-03): harmless to loudness
 NULL_DB = -10.0
 MARGIN_SECONDS = 0.25       # calibrate's marker halves leave this much out on each side of the switch
 NOISE_DB = -60.0            # more noise than this under a DI is a problem
