@@ -81,16 +81,16 @@ class FakeStream:
 
 class FakeSd:
     """A stand-in for the sounddevice module: the BenQ on MME and on WASAPI, the Rocksmith on both.
-    `hidden` devices show up only after a PortAudio reload (_terminate then _initialize)."""
+    `hidden` devices show up only after a PortAudio reload (_terminate then _initialize). The
+    reload numbers every device again, as PortAudio does, so a number found before it goes stale."""
 
     class PortAudioError(Exception):
         pass
 
     def __init__(self, hidden=()):
-        self.shown = [device("Microsoft Sound Mapper - Output", 0, 0, 2), device(BENQ, 0, 0, 2),
+        self.every = [device("Microsoft Sound Mapper - Output", 0, 0, 2), device(BENQ, 0, 0, 2),
                       device(ROCKSMITH, 0, 1, 0), device(BENQ, 1, 0, 2), device(ROCKSMITH, 1, 1, 0)]
-        self.hidden = [d for d in self.shown if d["name"] in hidden]
-        self.shown = [d for d in self.shown if d["name"] not in hidden]
+        self.shown = [d for d in self.every if d["name"] not in hidden]
         self.reloads = 0
         self.streams = []
         self.on_write = None
@@ -107,7 +107,7 @@ class FakeSd:
         self.reloads += 1
 
     def _initialize(self):
-        self.shown, self.hidden = self.shown + self.hidden, []
+        self.shown = list(self.every)
 
     def Stream(self, **kw):
         return FakeStream(self, **kw)
@@ -125,10 +125,9 @@ def failing(error):
 @unittest.skipUnless(HAVE_NUMPY, "level match needs numpy: pip install g3xn[levelmatch]")
 class AudioTest(unittest.TestCase):
     def setUp(self):
-        self.rng = np.random.default_rng(1)
+        self.addCleanup(setattr, audio, "_sd", audio._sd)
         self.use(FakeSd())
-        real = audio._sd
-        self.addCleanup(setattr, audio, "_sd", real)
+        self.rng = np.random.default_rng(1)
 
     def use(self, fake):
         self.sd = fake
@@ -240,8 +239,13 @@ class AudioTest(unittest.TestCase):
         self.use(FakeSd(hidden=[BENQ]))
         self.assertEqual([d["name"] for d in self.sd.query_devices()], ["Microsoft Sound Mapper - Output", ROCKSMITH,
                                                                          ROCKSMITH])
-        self.assertEqual(audio.find_device("BenQ", "output"), 4)
+        self.assertEqual(audio.find_device("BenQ", "output"), 3)
         self.assertEqual(self.sd.reloads, 1)
+        # the Rocksmith replugged: the reload for it moves the BenQ's number too
+        self.use(FakeSd(hidden=[ROCKSMITH]))
+        audio.SoundCard("BenQ", "Rocksmith").playrec(self.noise(RATE, -20))
+        self.assertEqual(self.sd.reloads, 1)
+        self.assertEqual(self.sd.streams[0].device, (4, 3))
 
     def test_devices_without_portaudio_names_the_extra(self):
         audio._sd = failing(OSError("PortAudio library not found"))

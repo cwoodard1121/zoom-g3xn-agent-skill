@@ -101,16 +101,7 @@ def find_device(name, kind):
     """The index of the first WASAPI device whose name holds `name` (any case) and that has
     `kind` channels ("output" or "input"). When none does and no stream is open, PortAudio reloads
     its device list once, because a replugged device shows up only then."""
-    sd = _portaudio()
-    with _lock:
-        index = _first(sd, name, kind)
-        if index is None and not _streams:
-            sd._terminate()
-            sd._initialize()
-            index = _first(sd, name, kind)
-    if index is None:
-        raise ValueError("there's no WASAPI %s called %r: plug it in or pick another" % (kind, name))
-    return index
+    return _find((name, kind))[0][0]
 
 
 def left_only(sig):
@@ -246,9 +237,8 @@ class SoundCard(_Loop):
     def __init__(self, output, input):
         super().__init__()
         self.names = (output, input)
-        self.output = find_device(output, "output")
-        self.input = find_device(input, "input")
-        self.channels = _portaudio().query_devices(self.input)["max_input_channels"]
+        (self.output, _), (self.input, found) = _find((output, "output"), (input, "input"))
+        self.channels = found["max_input_channels"]
 
     def playrec(self, signal, lead=0.3, tail=1.0, stop=None):
         """Play signal with lead and tail seconds of silence round it, and record what comes back.
@@ -389,10 +379,26 @@ def _wasapi(sd):
     return [(i, d) for i, d in enumerate(sd.query_devices()) if apis[d["hostapi"]]["name"] == WASAPI]
 
 
+def _find(*wanted):
+    """[(index, device)] for each (name, kind) wanted, all from one device list: a reload for one
+    device numbers every device again (see find_device)."""
+    sd = _portaudio()
+    with _lock:
+        found = [_first(sd, name, kind) for name, kind in wanted]
+        if None in found and not _streams:
+            sd._terminate()
+            sd._initialize()
+            found = [_first(sd, name, kind) for name, kind in wanted]
+    for (name, kind), hit in zip(wanted, found):
+        if hit is None:
+            raise ValueError("there's no WASAPI %s called %r: plug it in or pick another" % (kind, name))
+    return found
+
+
 def _first(sd, name, kind):
     for i, d in _wasapi(sd):
         if name.lower() in d["name"].lower() and d["max_%s_channels" % kind] > 0:
-            return i
+            return i, d
     return None
 
 
