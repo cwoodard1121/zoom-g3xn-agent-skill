@@ -1,0 +1,541 @@
+/* g3xn Console: the design tokens, the base elements and the app shell.
+   A near-black neutral ground, one periwinkle accent, 1px borders and 6 to 8 px corners.
+   Text is Inter. Numbers are JetBrains Mono with tabular figures. No glass, no gradients.
+   This file loads before styles.css. Page rules live in styles.css and use these tokens. */
+
+:root {
+  /* ground and surfaces, darkest first */
+  --c-bg: #0c0d0f;            /* the page ground */
+  --c-bg-raised: #0e0f12;     /* the command bar and the sidebar */
+  --c-surface: #121316;       /* cards and panels */
+  --c-surface-2: #131417;     /* a card inside a page section, the command field */
+  --c-surface-3: #16181c;     /* icon buttons, keys, hover on the ground */
+  --c-surface-4: #17191d;     /* buttons */
+  --c-surface-hover: #1d2025; /* hover on a button or a surface */
+  --c-surface-active: #1b1d22;/* the current page in the sidebar */
+  --c-surface-pressed: #24272e;/* a pressed segment */
+  --c-surface-inset: #0f1013; /* inputs and selects */
+  --c-surface-selected: #161a27; /* a selected table line */
+  --c-surface-current: #151826;  /* the current step or version */
+
+  /* borders */
+  --c-border: #1f2227;        /* cards, bars, section lines */
+  --c-border-subtle: #1a1c20; /* lines between table lines */
+  --c-border-control: #262a30;/* the command field, segmented controls */
+  --c-border-strong: #2a2e35; /* buttons and inputs */
+  --c-border-hover: #3a3f48;
+
+  /* text (every one passes 4.5:1 on --c-surface) */
+  --c-text-strong: #f4f5f7;
+  --c-text: #e7e9ec;
+  --c-text-2: #c3c8cf;
+  --c-text-muted: #a3a9b3;
+  --c-text-faint: #8d949f;
+  --c-text-soft: #9aa1ab;     /* small notes (.mini) */
+
+  /* the one accent, and the status colours */
+  --c-accent: #8b9dff;
+  --c-accent-hover: #a3b1ff;
+  --c-accent-ink: #0b0c10;    /* text on an accent fill */
+  --c-accent-soft: rgba(139, 157, 255, 0.14);
+  --c-accent-line: rgba(139, 157, 255, 0.45);
+  --c-ok: #57c78f;            /* dots and fills */
+  --c-ok-text: #6fd3a0;
+  --c-ok-soft: #173126;
+  --c-ok-line: #2c5c45;
+  --c-warn: #f2a35a;
+  --c-warn-soft: #2e2214;
+  --c-bad: #ff8a80;
+  --c-bad-fill: #e5534b;      /* a dot or a fill that means stop */
+  --c-bad-soft: #2c1513;
+  --c-bad-line: #5c2a26;
+  --c-idle: #5b616b;          /* an idle dot, the DI trace */
+  --c-trace-old: #6b7280;     /* other versions' traces, a quiet meter fill */
+  --c-focus: var(--c-accent);
+
+  /* more steps from the mockups */
+  --c-text-bright: #f1f3f5;   /* effect names, knob values */
+  --c-text-title: #eceef1;    /* song names in a table */
+  --c-text-hover: #eef0f2;    /* a sidebar link under the pointer */
+  --c-text-3: #d5d9de;        /* Claude's answers, notes, icon buttons */
+  --c-text-pill: #c9cdd3;     /* pill text */
+  --c-text-nav: #b4bac3;      /* sidebar links, keys */
+  --c-grip: #6b717b;          /* drag handles */
+  --c-border-card: #23262c;   /* effect cards, small separators */
+  --c-ring: #2f333a;          /* switch and badge outlines */
+  --c-dash: #2c3037;          /* dashed empty boxes, key outlines */
+  --c-warn-line: #5c4224;     /* the border of a warning card or pill */
+  --c-surface-well: #101114;  /* a sunk well, such as the lyrics box */
+  --c-surface-segmented: #111215; /* the ground of a segmented control */
+  --c-row-hover: #14161a;     /* a table line under the pointer */
+  --c-seg-off: #22252b;       /* an unlit meter segment */
+  --c-band: #24324a;          /* the target band on a loudness line */
+  --c-band-mid: #4a505a;      /* the middle mark on a loudness line */
+
+  /* effect group dots (A-Tone mockup) */
+  --c-group-amp: #e5c46b;
+  --c-group-cab: #a3a9b3;
+  --c-group-drive: #f2a35a;
+  --c-group-reverb: #6fc3df;
+
+  /* type */
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --fs-2xs: 10.5px;
+  --fs-xs: 11px;      /* labels, table heads, keys */
+  --fs-sm: 11.5px;    /* small notes */
+  --fs-ui: 12.5px;    /* buttons, inputs, numbers */
+  --fs-base: 13px;    /* body */
+  --fs-md: 14px;      /* card titles (h2) */
+  --fs-lg: 16px;      /* a big card title */
+  --fs-xl: 20px;      /* page title (h1) */
+  --fs-2xl: 28px;     /* a big readout */
+  --fs-3xl: 44px;     /* a stage readout */
+  --lh: 1.45;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+
+  /* space (4 px steps) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-7: 28px;
+  --sp-8: 32px;
+
+  /* corners */
+  --r-xs: 4px;   /* keys, small marks */
+  --r-sm: 5px;   /* segments inside a segmented control */
+  --r: 6px;      /* buttons, inputs */
+  --r-md: 7px;   /* the command field, segmented controls */
+  --r-lg: 8px;   /* cards and panels */
+  --r-pill: 999px;
+
+  /* the shell */
+  --cmdbar-h: 52px;    /* App.tsx keeps this at the bar's real height */
+  --sidebar-w: 216px;
+  --tabbar-h: 58px;    /* the bottom bar on a phone */
+  --content-max: 1200px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  color-scheme: dark;
+}
+
+/* ---------- base elements ---------- */
+
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  background: var(--c-bg);
+  color: var(--c-text);
+  font: var(--fw-regular) var(--fs-base)/var(--lh) var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+
+h1, .h1 { font-size: var(--fs-xl); font-weight: var(--fw-semibold); letter-spacing: -0.01em; line-height: 1.25; margin: 0; }
+h2, .h2 { font-size: var(--fs-md); font-weight: var(--fw-semibold); line-height: 1.3; margin: 0; }
+h3, .h3 { font-size: var(--fs-base); font-weight: var(--fw-semibold); line-height: 1.35; margin: 0; }
+p { margin: 0 0 var(--sp-2); }
+
+a { color: var(--c-accent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a:hover { color: var(--c-accent-hover); }
+
+code, kbd, samp, pre { font-family: var(--font-mono); font-size: 0.95em; }
+
+:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+::selection { background: var(--c-accent); color: var(--c-accent-ink); }
+::placeholder { color: var(--c-text-faint); opacity: 1; }
+
+* { scrollbar-width: thin; scrollbar-color: var(--c-border-strong) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--c-border-strong); border: 2px solid var(--c-bg); border-radius: var(--r-pill); }
+::-webkit-scrollbar-thumb:hover { background: var(--c-border-hover); }
+
+/* ---------- small text helpers ---------- */
+
+.mono, .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.num { font-size: var(--fs-ui); }
+.muted { color: var(--c-text-muted); }
+.faint { color: var(--c-text-faint); }
+.mini { font-size: var(--fs-sm); color: var(--c-text-soft); }
+.label {
+  font-size: var(--fs-xs); font-weight: var(--fw-medium);
+  letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-text-faint);
+}
+.text-ok { color: var(--c-ok-text); }
+.text-warn { color: var(--c-warn); }
+.text-bad { color: var(--c-bad); }
+.ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spacer { flex: 1 1 0; }
+.sr-only, .visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+.kbd {
+  display: inline-block;
+  font: var(--fw-regular) var(--fs-xs)/16px var(--font-mono); color: var(--c-text-nav);
+  border: 1px solid var(--c-dash); border-bottom-width: 2px; border-radius: var(--r-xs);
+  padding: 0 5px; background: var(--c-surface-3); white-space: nowrap;
+}
+
+/* ---------- buttons ---------- */
+/* .button is secondary. Add .primary, .quiet (no border, the mockups call it ghost) or .danger, and .sm or .lg for the size.
+   (.ghost is taken: it is the ghost band on the Stage page.) */
+
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 30px; padding: 0 11px;
+  border: 1px solid var(--c-border-strong); border-radius: var(--r);
+  background: var(--c-surface-4); color: var(--c-text);
+  font: var(--fw-medium) var(--fs-ui)/1.2 var(--font-sans);
+  white-space: nowrap; text-decoration: none; cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+.button:hover:not(:disabled) { background: var(--c-surface-hover); border-color: var(--c-border-hover); color: var(--c-text-strong); }
+.button:active:not(:disabled) { background: var(--c-surface-pressed); }
+.button:disabled { opacity: 0.45; cursor: default; }
+.button[aria-pressed="true"] { background: var(--c-surface-pressed); border-color: var(--c-accent-line); color: var(--c-text-strong); }
+.button.primary { background: var(--c-accent); border-color: var(--c-accent); color: var(--c-accent-ink); font-weight: var(--fw-semibold); }
+.button.primary:hover:not(:disabled) { background: var(--c-accent-hover); border-color: var(--c-accent-hover); color: var(--c-accent-ink); }
+.button.quiet { background: transparent; border-color: transparent; color: var(--c-text-2); }
+.button.quiet:hover:not(:disabled) { background: var(--c-surface-3); border-color: transparent; }
+.button.danger { color: var(--c-bad); border-color: var(--c-bad-line); }
+.button.danger:hover:not(:disabled) { background: var(--c-bad-soft); border-color: var(--c-bad); color: var(--c-bad); }
+.button.sm { min-height: 26px; padding: 0 8px; font-size: 12px; }
+.button.lg { min-height: 40px; padding: 0 16px; font-size: var(--fs-base); }
+a.button { text-decoration: none; }
+
+/* A square button with only an icon. Give it an aria-label. */
+.icon-button {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 28px; height: 28px; padding: 0;
+  border: 1px solid var(--c-border-strong); border-radius: var(--r);
+  background: var(--c-surface-3); color: var(--c-text-3); cursor: pointer;
+}
+.icon-button:hover:not(:disabled) { background: var(--c-surface-hover); color: var(--c-text-strong); }
+.icon-button:disabled { opacity: 0.4; cursor: default; }
+.icon-button.sm { width: 24px; height: 24px; }
+.icon-button.bare { background: transparent; border-color: transparent; color: var(--c-text-muted); }
+.icon-button.bare:hover:not(:disabled) { background: var(--c-surface-3); color: var(--c-text-strong); }
+.icon-button[aria-pressed="true"] { border-color: var(--c-accent); color: var(--c-accent); }
+
+/* A link that reads as text. */
+.link-button {
+  background: none; border: none; padding: 2px; cursor: pointer;
+  color: var(--c-text-muted); font-size: var(--fs-ui);
+  text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--c-border-hover);
+}
+.link-button:hover:not(:disabled) { color: var(--c-text-strong); text-decoration-color: currentColor; }
+.link-button:disabled { opacity: 0.4; cursor: default; }
+
+/* Segmented control: a group of buttons with aria-pressed. */
+.segmented {
+  display: inline-flex; gap: 2px; padding: 2px; flex: none;
+  border: 1px solid var(--c-border-control); border-radius: var(--r-md); background: var(--c-surface-segmented);
+}
+.segmented button, .segmented a {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 26px; padding: 0 10px; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--c-text-muted);
+  font: var(--fw-medium) 12px/1 var(--font-sans); text-decoration: none; cursor: pointer;
+}
+.segmented button:hover:not(:disabled), .segmented a:hover { color: var(--c-text-strong); }
+.segmented button[aria-pressed="true"], .segmented a[aria-current="page"] { background: var(--c-surface-pressed); color: var(--c-text-strong); }
+.segmented button:disabled { opacity: 0.5; cursor: default; }
+
+/* ---------- fields ---------- */
+/* Inputs and selects take this look on their own. .input gives it to anything else. */
+
+input:where(:not([type]), [type="text"], [type="search"], [type="number"], [type="email"], [type="url"], [type="password"], [type="tel"], [type="time"], [type="date"]),
+select, textarea, .input {
+  min-height: 30px; padding: 0 10px; min-width: 0;
+  border: 1px solid var(--c-border-strong); border-radius: var(--r);
+  background: var(--c-surface-inset); color: var(--c-text);
+  font: var(--fw-regular) var(--fs-ui)/1.3 var(--font-sans);
+  transition: border-color 0.12s;
+}
+textarea { padding: 7px 10px; line-height: 1.5; resize: vertical; }
+input[type="number"] { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+input:where(:not([type]), [type="text"], [type="search"], [type="number"]):hover, select:hover, textarea:hover { border-color: var(--c-border-hover); }
+input:where(:not([type]), [type="text"], [type="search"], [type="number"]):focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--c-focus); outline-offset: 0; border-color: var(--c-accent);
+}
+input:disabled, select:disabled, textarea:disabled { opacity: 0.5; cursor: default; }
+select {
+  appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238d949f' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center;
+}
+select option { background: var(--c-surface); color: var(--c-text); }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--c-accent); width: 15px; height: 15px; margin: 0; }
+
+/* Range sliders: a thin track and a round thumb. */
+input[type="range"] {
+  -webkit-appearance: none; appearance: none; background: transparent;
+  height: 18px; margin: 0; cursor: pointer; accent-color: var(--c-accent);
+}
+input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--c-surface-pressed); }
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%;
+  background: var(--c-text); border: 2px solid var(--c-bg);
+}
+input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--c-surface-pressed); }
+input[type="range"]::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--c-accent); }
+input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--c-text); border: 2px solid var(--c-bg); }
+input[type="range"]:hover::-webkit-slider-thumb { background: var(--c-text-strong); }
+input[type="range"]:focus-visible { outline-offset: 2px; }
+
+/* A label above its control. */
+.field { display: grid; gap: 4px; margin-bottom: var(--sp-3); }
+.field > span, .field > label { font-size: var(--fs-sm); color: var(--c-text-muted); }
+.field-note { color: var(--c-text-muted); margin: 0 0 var(--sp-3); font-size: var(--fs-ui); }
+.check { display: flex; gap: 8px; align-items: flex-start; margin-bottom: var(--sp-3); }
+.check input { margin-top: 2px; }
+
+/* ---------- cards, tables, badges, dots ---------- */
+
+.card { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-lg); }
+.card-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding: 12px 14px; border-bottom: 1px solid var(--c-border);
+}
+.card-body { padding: 12px 14px; }
+.card-foot {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 14px; border-top: 1px solid var(--c-border);
+}
+.card > .card-head:last-child { border-bottom: 0; }
+
+/* Put a wide table in .table-wrap so it scrolls inside its box on a phone. */
+.table-wrap { overflow-x: auto; max-width: 100%; }
+.table { width: 100%; border-collapse: collapse; font-size: var(--fs-ui); }
+.table th {
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--c-text-faint); text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--c-border); white-space: nowrap;
+}
+.table td { padding: 5px 10px; border-bottom: 1px solid var(--c-border-subtle); vertical-align: middle; }
+.table tr:last-child td { border-bottom: 0; }
+.table .r, .table .num { text-align: right; }
+.table tbody tr:hover td { background: var(--c-row-hover); }
+.table tr.sel td, .table tr[aria-selected="true"] td { background: var(--c-surface-selected); }
+
+/* A rounded label with an optional dot: "Working", "On the pedal". */
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px;
+  border: 1px solid var(--c-border-strong); border-radius: var(--r-pill);
+  font-size: 12px; color: var(--c-text-pill); white-space: nowrap;
+}
+.pill.accent { border-color: var(--c-accent-line); color: var(--c-accent); }
+.pill.ok { border-color: var(--c-ok-line); color: var(--c-ok-text); }
+.pill.warn { border-color: var(--c-warn-line); color: var(--c-warn); }
+.pill.bad { border-color: var(--c-bad-line); color: var(--c-bad); }
+
+/* A small square tag. */
+.badge {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 6px;
+  border-radius: var(--r-xs); background: var(--c-accent-soft); color: var(--c-accent);
+  font: var(--fw-semibold) var(--fs-2xs)/1 var(--font-sans); letter-spacing: 0.04em; text-transform: uppercase;
+  white-space: nowrap;
+}
+.badge.ok, .badge.on-pedal { background: var(--c-ok-soft); color: var(--c-ok-text); }
+.badge.warn { background: var(--c-warn-soft); color: var(--c-warn); }
+.badge.bad { background: var(--c-bad-soft); color: var(--c-bad); }
+
+/* Status dots. A filled dot is done, a ring is waiting for a last step. */
+.dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--c-idle); }
+.dot.ok { background: var(--c-ok); }
+.dot.warn { background: var(--c-warn); }
+.dot.bad { background: var(--c-bad-fill); }
+.dot.accent { background: var(--c-accent); }
+.dot.ring { background: transparent; border: 1.5px solid var(--c-ok); }
+.dot.ring.idle { border-color: var(--c-text-faint); }
+.dot.busy { background: var(--c-accent); animation: c-pulse 1.2s ease-in-out infinite; }
+@keyframes c-pulse { 50% { opacity: 0.35; } }
+
+/* A status word beside its dot. */
+.status-word { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-ui); color: var(--c-text-3); white-space: nowrap; }
+
+/* An empty state. */
+.empty-state {
+  display: grid; justify-items: start; gap: 8px; padding: var(--sp-6);
+  border: 1px dashed var(--c-dash); border-radius: var(--r-lg); color: var(--c-text-muted);
+}
+
+/* A dialog or popover surface. */
+.dialog {
+  background: var(--c-surface); color: var(--c-text);
+  border: 1px solid var(--c-border-strong); border-radius: var(--r-lg);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  padding: 20px 22px; width: min(440px, calc(100vw - 32px));
+}
+.dialog::backdrop { background: rgba(5, 6, 8, 0.66); }
+.dialog h2 { font-size: var(--fs-lg); margin: 0 0 var(--sp-4); }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: var(--sp-4); }
+
+/* ---------- the shell ---------- */
+
+.app-shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas: "cmdbar cmdbar" "sidebar main" "sidebar claude";
+  min-height: 100vh; min-height: 100dvh;
+}
+
+/* The command bar: the pedal, the page switcher, the guitar or bass switch, the phone. */
+.cmdbar {
+  grid-area: cmdbar; position: sticky; top: 0; z-index: 8;
+  display: flex; align-items: center; gap: 14px;
+  min-height: 52px; padding: 8px 16px;
+  background: var(--c-bg-raised); border-bottom: 1px solid var(--c-border);
+}
+.cmdbar.virtual { border-bottom-color: var(--c-warn); box-shadow: inset 0 -2px 0 var(--c-warn); }
+.brand { display: flex; align-items: center; gap: 10px; flex: none; width: calc(var(--sidebar-w) - 30px); }
+.brand-mark { font-weight: var(--fw-semibold); letter-spacing: 0.16em; font-size: var(--fs-base); color: var(--c-text-strong); }
+.pedal-light { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--c-idle); }
+.pedal-light.ok { background: var(--c-ok); box-shadow: 0 0 0 3px rgba(87, 199, 143, 0.16); }
+.pedal-light.busy { background: var(--c-accent); box-shadow: 0 0 0 3px var(--c-accent-soft); animation: c-pulse 0.9s ease-in-out infinite; }
+.pedal-light.error { background: var(--c-bad-fill); box-shadow: 0 0 0 3px rgba(229, 83, 75, 0.18); }
+.pedal-text {
+  flex: 0 1 auto; min-width: 0;
+  font: var(--fw-regular) 12px/1.3 var(--font-mono); color: var(--c-text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cmd {
+  flex: 0 1 420px; min-width: 160px;
+  display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px;
+  border: 1px solid var(--c-border-control); border-radius: var(--r-md);
+  background: var(--c-surface-2); color: var(--c-text-faint);
+  font: var(--fw-regular) var(--fs-base)/1 var(--font-sans); text-align: left; cursor: pointer;
+}
+.cmd:hover { border-color: var(--c-border-hover); color: var(--c-text-muted); }
+.cmd-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmdbar-tools { display: flex; align-items: center; gap: 8px; flex: none; }
+.cmdbar-more { display: none; } /* phone width only: it opens the tools row */
+
+/* Buttons in the bar that other components render (the phone, let go of the pedal). */
+.cmdbar .status-action {
+  display: inline-flex; align-items: center; gap: 7px;
+  min-height: 30px; padding: 0 11px;
+  border: 1px solid var(--c-border-strong); border-radius: var(--r);
+  background: var(--c-surface-4); color: var(--c-text);
+  font: var(--fw-medium) var(--fs-ui)/1.2 var(--font-sans); text-decoration: none; white-space: nowrap; cursor: pointer;
+}
+.cmdbar .status-action:hover { background: var(--c-surface-hover); color: var(--c-text-strong); }
+.cmdbar .status-badge { flex: none; }
+
+/* The sidebar: one link per page, with its icon and its name. */
+.sidebar {
+  grid-area: sidebar; position: sticky; top: var(--cmdbar-h); align-self: start;
+  height: calc(100vh - var(--cmdbar-h)); height: calc(100dvh - var(--cmdbar-h)); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px; padding: 14px 10px;
+  background: var(--c-bg-raised); border-right: 1px solid var(--c-border);
+}
+.nav-link {
+  display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 10px;
+  border-radius: var(--r); color: var(--c-text-nav); text-decoration: none; font-weight: var(--fw-medium);
+}
+.nav-link:hover { background: var(--c-surface-3); color: var(--c-text-hover); }
+.nav-link[aria-current="page"], .nav-link[aria-current="true"] { background: var(--c-surface-active); color: var(--c-text-strong); }
+.nav-link[aria-current="page"] .icon, .nav-link[aria-current="true"] .icon { color: var(--c-accent); }
+.nav-link.sub { min-height: 28px; padding-left: 36px; font-size: var(--fs-ui); font-weight: var(--fw-regular); }
+.nav-link.sub[aria-current="page"] { background: var(--c-surface-3); color: var(--c-text-strong); }
+.nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.navhead {
+  padding: 16px 10px 6px; font-size: var(--fs-xs); font-weight: var(--fw-medium);
+  letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-text-faint);
+}
+.sidecard {
+  margin: 6px 4px 0; padding: 10px; display: flex; flex-direction: column; gap: 4px;
+  border: 1px solid var(--c-border); border-radius: var(--r-lg); background: var(--c-surface);
+}
+.sidecard-name { font-weight: var(--fw-semibold); color: var(--c-text-strong); overflow-wrap: anywhere; }
+
+.main { grid-area: main; min-width: 0; padding: 22px 28px 28px; }
+
+/* A page: its header, then its sections. */
+.page { max-width: var(--content-max); margin: 0 auto; display: flex; flex-direction: column; gap: var(--sp-4); }
+.page-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--sp-4); }
+.page-title { font-size: var(--fs-xl); font-weight: var(--fw-semibold); letter-spacing: -0.01em; margin: 0; }
+.page-sub { margin: 4px 0 0; color: var(--c-text-muted); }
+.page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+
+/* The page switcher (Ctrl K). */
+.switcher {
+  width: min(480px, calc(100vw - 24px)); padding: 0; margin: 12vh auto auto;
+  background: var(--c-surface); color: var(--c-text);
+  border: 1px solid var(--c-border-strong); border-radius: var(--r-lg);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+.switcher::backdrop { background: rgba(5, 6, 8, 0.66); }
+.switcher-field { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--c-border); color: var(--c-text-faint); }
+.switcher-field input {
+  flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; border-radius: 0; background: transparent;
+  font-size: var(--fs-md); color: var(--c-text);
+}
+.switcher-field input:focus-visible { outline: none; }
+.switcher-field:focus-within { box-shadow: inset 0 -2px 0 var(--c-accent); }
+.switcher-list { list-style: none; margin: 0; padding: 6px; max-height: 50vh; overflow-y: auto; }
+.switcher-item {
+  display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px;
+  border-radius: var(--r); color: var(--c-text-2); text-decoration: none;
+}
+.switcher-item:hover, .switcher-item.active, .switcher-item:focus-visible { background: var(--c-surface-active); color: var(--c-text-strong); outline: none; }
+.switcher-item .icon { color: var(--c-text-faint); }
+.switcher-item.active .icon { color: var(--c-accent); }
+.switcher-where { margin-left: auto; font-size: var(--fs-sm); color: var(--c-text-faint); }
+.switcher-none { padding: 14px 10px; color: var(--c-text-muted); margin: 0; }
+.switcher-foot { display: flex; gap: 14px; padding: 8px 12px; border-top: 1px solid var(--c-border); font-size: var(--fs-sm); color: var(--c-text-faint); }
+
+/* ---------- phone width: the sidebar becomes a bottom bar ---------- */
+
+@media (max-width: 760px) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto auto;
+    grid-template-areas: "cmdbar" "main" "claude" "sidebar";
+  }
+  /* One row: the pedal light, what the pedal does, the page switcher and the tools button.
+     The tools (guitar or bass, phone, let go) open in a second row under it. */
+  .cmdbar { flex-wrap: wrap; gap: 8px 10px; padding: 8px 12px; }
+  .cmdbar > .spacer { display: none; }
+  .brand { width: auto; }
+  .brand-mark { display: none; }
+  .pedal-text {
+    flex: 1 1 0; white-space: normal;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  }
+  .cmd { flex: none; width: 40px; min-width: 0; height: 40px; padding: 0; justify-content: center; }
+  .cmd .cmd-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .cmd .kbd { display: none; }
+  .cmdbar-more { display: inline-flex; width: 40px; height: 40px; }
+  .cmdbar-tools { display: none; flex: 1 1 100%; min-width: 0; flex-wrap: wrap; }
+  .cmdbar-tools.open { display: flex; }
+  .sidebar {
+    position: sticky; top: auto; bottom: 0; z-index: 7; height: var(--tabbar-h); overflow: visible;
+    flex-direction: row; gap: 0; padding: 0 4px;
+    border-right: 0; border-top: 1px solid var(--c-border);
+  }
+  .sidebar .nav-link {
+    flex: 1 1 0; flex-direction: column; justify-content: center; gap: 4px; min-width: 0;
+    padding: 6px 2px; border-radius: 0; font-size: var(--fs-2xs);
+  }
+  .sidebar .nav-link[aria-current="page"], .sidebar .nav-link[aria-current="true"] { background: transparent; box-shadow: inset 0 2px 0 var(--c-accent); }
+  .sidebar .nav-link.sub, .sidebar .navhead, .sidebar .sidecard { display: none; }
+  .main { padding: 16px 14px 20px; }
+  input:where(:not([type]), [type="text"], [type="search"], [type="number"]), select, textarea { font-size: 16px; min-height: 40px; }
+  .button { min-height: 40px; }
+  .button.sm { min-height: 32px; }
+  .switcher { margin-top: 8vh; }
+  .switcher-field input { font-size: 16px; min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot.busy, .pedal-light.busy { animation: none; }
+}

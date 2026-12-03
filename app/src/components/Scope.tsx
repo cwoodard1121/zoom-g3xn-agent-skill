@@ -1,4 +1,4 @@
-// What the guitar sounds like right now, on VFD glass: a spectrum of amber segments with peaks that
+// What the guitar sounds like right now: a spectrum of segments in the accent colour, with peaks that
 // hang and fall, and the level. It listens to an audio input of this computer: the G3Xn sends no
 // sound over USB, so that's a mic near the amp, or the pedal's output into an audio interface. The
 // browser asks once for permission. Nothing is recorded or sent.
@@ -86,9 +86,9 @@ export function Scope({ onLevel }: { onLevel?: (db: number) => void }) {
       let lastReport = 0;
       const held = new Array(BANDS).fill(0);
       const css = getComputedStyle(c);
-      const lit = css.getPropertyValue("--vfd").trim() || "#ffb000";
-      const bright = css.getPropertyValue("--vfd-bright").trim() || "#ffd27a";
-      const ghost = css.getPropertyValue("--vfd-ghost").trim() || "#3a2700";
+      const lit = css.getPropertyValue("--vfd").trim() || "#8b9dff";
+      const bright = css.getPropertyValue("--vfd-bright").trim() || "#a3b1ff";
+      const ghost = css.getPropertyValue("--vfd-ghost").trim() || "#1f2227";
 
       const tick = () => {
         const dpr = window.devicePixelRatio || 1;
@@ -124,13 +124,10 @@ export function Scope({ onLevel }: { onLevel?: (db: number) => void }) {
             const peak = s === Math.round(peaks[b]) - 1 && !on;
             g.fillStyle = on ? (s >= SEGMENTS - 3 ? bright : lit) : peak ? lit : ghost;
             g.globalAlpha = on ? 1 : peak ? 0.7 : 0.55;
-            g.shadowColor = lit;
-            g.shadowBlur = on ? 8 : 0;
-            g.fillRect(x, y, bw, sh);
+                        g.fillRect(x, y, bw, sh);
           }
         }
         g.globalAlpha = 1;
-        g.shadowBlur = 0;
 
         let sum = 0;
         for (const s of wave) sum += s * s;

@@ -1,11 +1,12 @@
-// Claude, as the last unit in the rack: type a change (or hold Talk), and its answer and
-// every change it made to the pedal read out on the display. The conversation opens upward.
+// Claude, as a strip along the bottom of every page but Stage: type a change (or hold Talk),
+// and its answer and every change it made to the pedal show here. The conversation opens upward.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { ChatMessage, ChatTool } from "../api";
 import { usePedal } from "../pedal";
 import { Icon } from "./Icon";
 import { MicSettings, TalkButton } from "./Talk";
+import "../styles/tone.css";
 
 export function ClaudeStrip() {
   const { chat, act, linked, model, num, talk } = usePedal();
@@ -55,14 +56,17 @@ export function ClaudeStrip() {
       {open && (
         <div className="claude-log">
           <div className="claude-log-head">
-            <MicSettings />
+            <span className="label">Conversation</span>
             <span className="claude-spacer" />
-            <button className="link-button" onClick={() => act(() => api.chatTerminal(), () => "Opened the conversation in Claude Code")}>
-              Open in Claude Code
-            </button>
-            <button className="link-button" disabled={!chat.messages.length} onClick={() => act(() => api.chatNew())}>
+            <button type="button" className="button sm quiet" disabled={!chat.messages.length} onClick={() => act(() => api.chatNew())}>
               New conversation
             </button>
+            <button type="button" className="button sm quiet" onClick={() => act(() => api.chatTerminal(), () => "Opened the conversation in Claude Code")}>
+              Open in Claude Code
+            </button>
+          </div>
+          <div className="tn-mic">
+            <MicSettings />
           </div>
           {chat.messages.length === 0 ? (
             <p className="claude-empty">
@@ -79,13 +83,13 @@ export function ClaudeStrip() {
         </div>
       )}
       <div className="claude-face">
-        <button className="claude-name" aria-expanded={open} onClick={() => setOpen(!open)} title={open ? "Hide the conversation" : "Show the conversation"}>
-          <span className={`led${chat.busy ? " on" : ""}`} aria-hidden="true" />
+        <button type="button" className="claude-name" aria-expanded={open} onClick={() => setOpen(!open)} title={open ? "Hide the conversation" : "Show the conversation"}>
+          <span className={`dot${chat.busy ? " busy" : ""}`} aria-hidden="true" />
           Claude
           <Icon name={open ? "down" : "up"} />
         </button>
         {!open && (
-          <p className="claude-last vfd" aria-live="polite">
+          <p className="claude-last" aria-live="polite">
             {last ? lastLine(last, chat.busy) : chat.available ? "Ask for a change. Press / to jump here." : "Claude Code isn't installed on this computer."}
           </p>
         )}
@@ -96,17 +100,21 @@ export function ClaudeStrip() {
             send();
           }}
         >
-          <label className="visually-hidden" htmlFor="claude-input">Ask Claude</label>
-          <input
-            id="claude-input"
-            ref={input}
-            className="claude-input"
-            value={text}
-            placeholder={chat.busy ? "Claude is on it…" : "Ask for a change…"}
-            autoComplete="off"
-            disabled={!linked}
-            onChange={(e) => setText(e.target.value)}
-          />
+          <div className="tn-ask">
+            <Icon name="spark" size={16} />
+            <label className="visually-hidden" htmlFor="claude-input">Ask Claude</label>
+            <input
+              id="claude-input"
+              ref={input}
+              className="claude-input"
+              value={text}
+              placeholder={chat.busy ? "Claude is on it…" : "Ask for a change…"}
+              autoComplete="off"
+              disabled={!linked}
+              onChange={(e) => setText(e.target.value)}
+            />
+            <span className="kbd" aria-hidden="true">/</span>
+          </div>
           {chat.busy ? (
             <button type="button" className="button" onClick={() => act(() => api.chatStop())}>Stop</button>
           ) : (
@@ -121,19 +129,27 @@ export function ClaudeStrip() {
 
 function Message({ message, writing }: { message: ChatMessage; writing: boolean }) {
   if (message.role === "user") {
-    return <li className="said">{message.text}</li>;
+    return (
+      <li className="tn-msg tn-said">
+        <span className="tn-who">You</span>
+        <p>{message.text}</p>
+      </li>
+    );
   }
   return (
-    <li className="answer">
-      {message.text ? <p>{message.text}</p> : writing ? <p className="working">Working on it…</p> : null}
-      {changesOnly(message.tools).length > 0 && (
-        <ul className="changes" aria-label="What Claude changed">
-          {changesOnly(message.tools).map((t, i) => (
-            <li key={i} className="change vfd">{describe(t)}</li>
-          ))}
-        </ul>
-      )}
-      {message.error && <p className="claude-error">{message.error}</p>}
+    <li className="tn-msg tn-answer">
+      <span className="tn-who">Claude</span>
+      <div className="tn-msg-body">
+        {message.text ? <p>{message.text}</p> : writing ? <p className="working">Working on it…</p> : null}
+        {changesOnly(message.tools).length > 0 && (
+          <ul className="changes" aria-label="What Claude changed">
+            {changesOnly(message.tools).map((t, i) => (
+              <li key={i} className="change vfd">{describe(t)}</li>
+            ))}
+          </ul>
+        )}
+        {message.error && <p className="claude-error">{message.error}</p>}
+      </div>
     </li>
   );
 }
@@ -194,6 +210,13 @@ export function describe(t: ChatTool): string {
     case "level_match_decide": {
       const decision = String(i.decision || "decide");
       return `${decision.charAt(0).toUpperCase()}${decision.slice(1)} ${i.patch}`;
+    }
+    case "level_match_label": {
+      const parts: string[] = [];
+      if (i.label != null) parts.push(i.label ? `label ${i.label}` : "clear the label");
+      if (i.picked != null) parts.push(i.picked ? "pick" : "clear the pick");
+      if (parts.length === 0) return `Read ${i.patch} v${i.version}`;
+      return `${i.patch} v${i.version}: ${parts.join(" and ")}`;
     }
     case "level_match_save":
       return `Save ${i.patch}${i.slot != null ? ` in slot ${i.slot}` : ""}`;

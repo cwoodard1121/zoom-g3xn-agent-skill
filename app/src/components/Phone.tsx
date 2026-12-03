@@ -23,7 +23,8 @@ export function PhoneButton() {
     <>
       <button className={`status-action phone-button${info.on ? " on" : ""}`} onClick={() => setOpen(true)} aria-haspopup="dialog">
         <span className="phone-led" aria-hidden="true" />
-        Phone{info.devices.length ? ` · ${info.devices.length}` : ""}
+        Phone
+        {info.devices.length > 0 && <span className="phone-count">{info.devices.length} paired</span>}
       </button>
       {open && <PhoneSheet info={info} setInfo={setInfo} onClose={() => setOpen(false)} />}
     </>
@@ -52,7 +53,7 @@ function PhoneSheet({ info, setInfo, onClose }: { info: RemoteInfo; setInfo: (i:
   const [qr, setQr] = useState("");
   useEffect(() => {
     if (!address) return setQr("");
-    QRCode.toString(address.url, { type: "svg", margin: 1, errorCorrectionLevel: "M", color: { dark: "#120c00", light: "#ffb000" } }).then(setQr, () => setQr(""));
+    QRCode.toString(address.url, { type: "svg", margin: 1, errorCorrectionLevel: "M", color: { dark: "#0c0d0f", light: "#ffffff" } }).then(setQr, () => setQr(""));
   }, [address?.url]);
 
   const left = useCountdown(info.code_expires);

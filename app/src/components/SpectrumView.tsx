@@ -1,4 +1,4 @@
-// Spectra on VFD glass: the DI, the versions and the reference, overlaid. Shape only: the daemon
+// Spectra on a quiet inset: the DI, the versions and the reference, overlaid. Shape only: the daemon
 // shifts every curve to the DI's total power. It draws once per change and never animates.
 import { useCallback } from "react";
 import type { LmSpectrum } from "../api";
@@ -14,7 +14,8 @@ const SPAN = 60; // dB from the top edge to the bottom edge
 // In drawing order: the DI under the versions, the reference over them, the picked version on top.
 const KINDS = ["di", "version", "reference", "picked"] as const;
 type Kind = (typeof KINDS)[number];
-const INK: Record<Kind, string> = { di: "--plate-dim", version: "--vfd", reference: "--go", picked: "--vfd-bright" };
+// The mockup colours: the DI in idle grey, other versions in a darker grey, the picked one in the accent.
+const INK: Record<Kind, string> = { di: "--c-idle", version: "--c-trace-old", reference: "--c-ok", picked: "--c-accent" };
 
 function kindOf(c: LmSpectrum["curves"][number], highlight: number | null): Kind {
   if (c.label === "DI") return "di";
@@ -29,7 +30,7 @@ export function SpectrumView({ spectrum, highlight }: { spectrum: LmSpectrum | n
     g.fillStyle = ink("--vfd-ghost");
     for (const hz of GRID_HZ) g.fillRect(Math.round(x(hz)), 0, 1, tall);
     for (let db = 0; db <= SPAN; db += 10) g.fillRect(0, Math.round((db / SPAN) * (tall - 1)), w, 1);
-    g.font = `14px ${ink("--readout")}`;
+    g.font = `11px ${ink("--readout")}`;
     g.textBaseline = "top";
     g.fillStyle = ink("--vfd-dim");
     for (const hz of GRID_HZ) tag(g, hz >= 1000 ? `${hz / 1000}k` : String(hz), Math.round(x(hz)), tall + 2, w);
@@ -59,7 +60,7 @@ export function SpectrumView({ spectrum, highlight }: { spectrum: LmSpectrum | n
         pen = true;
       }
       g.strokeStyle = ink(INK[c.kind]);
-      g.globalAlpha = c.kind === "version" ? 0.45 : 1;
+      g.globalAlpha = 1;
       g.lineWidth = c.kind === "picked" ? 2 : 1.5;
       g.stroke();
     }
@@ -68,14 +69,17 @@ export function SpectrumView({ spectrum, highlight }: { spectrum: LmSpectrum | n
   const canvas = useGlass(paint);
   return (
     <>
-      <canvas ref={canvas} className="lm-glass tall" role="img" aria-label="Spectra of the DI, the versions and the reference, shape only" />
       {spectrum && (
-        <ul className="chips lm-legend" aria-label="Curves">
+        <ul className="lv-legend" aria-label="Curves">
           {spectrum.curves.map((c) => (
-            <li key={c.label} className="chip" style={{ color: `var(${INK[kindOf(c, highlight)]})` }}>{c.label}</li>
+            <li key={c.label}>
+              <span className="lv-swatch" style={{ background: `var(${INK[kindOf(c, highlight)]})` }} aria-hidden="true" />
+              {c.label}
+            </li>
           ))}
         </ul>
       )}
+      <canvas ref={canvas} className="lm-glass lv-glass tall" role="img" aria-label="Spectra of the DI, the versions and the reference, shape only" />
     </>
   );
 }

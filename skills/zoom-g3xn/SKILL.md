@@ -128,6 +128,7 @@ These tools work only while the g3xn app runs. Level match makes each patch as l
 | `level_match_measure(patch, from_version, changes, volume, why)` | make a version and measure it: loudness, squash and EQ, with a waveform PNG and an EQ PNG to read |
 | `level_match_note(patch, text, kind)` | put your proposal, a finding or a question on the screen |
 | `level_match_decisions(since)` / `level_match_decide(patch, decision, text)` | read Cameron's decisions before each new version, and record a decision he made, with his words in `text` |
+| `level_match_label(patch, version, label, picked)` | label the versions Cameron compares ("Softer", "Bolder", "Your patch") so he never looks up a number, or record the version he picked. The label shows as the version's `tag` |
 | `level_match_save(patch)` | write the approved version to its slot, after Cameron says to save |
 | `level_match_job(wait, stop)` | wait for the running job, or stop it |
 

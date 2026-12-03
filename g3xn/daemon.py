@@ -55,7 +55,7 @@ from . import tracks as track_files
 from .tracks import Tracks
 from .guitars import FILE as GUITARS_FILE, Guitars
 from .history import History
-from .levelmatch import BUSY as LM_BUSY, LevelMatch, NoAudio
+from .levelmatch import BUSY as LM_BUSY, LevelMatch, NoAudio, NotFound as LmNotFound
 from .notify import Notifier
 from .patch import Patch
 from .lyrics import LyricsError
@@ -515,6 +515,12 @@ class LmMeasureRequest(BaseModel):
     why: str = ""
     start_s: float | None = None
     seconds: float | None = None
+    label: str | None = None              # Cameron's label for the version measured: "Softer", "Bolder"
+
+
+class LmVersionRequest(BaseModel):
+    label: str | None = None              # 1 to 24 characters; null clears it; left out: no change
+    picked: bool | None = None            # true: the version Cameron picked; false clears the pick
 
 
 class LmListenRequest(BaseModel):
@@ -1559,7 +1565,18 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
         """Play the patch's DI through a version and measure the take: `version` again, a new version from
         `from_version` with `changes` and `volume`, or from `tone`. Starts a job."""
         return await asyncio.to_thread(levelmatch.measure, pid, req.version, req.from_version, req.changes,
-                                       req.volume, req.tone, req.why, req.start_s, req.seconds, source_of(request))
+                                       req.volume, req.tone, req.why, req.start_s, req.seconds, source_of(request),
+                                       req.label)
+
+    @app.put("/api/levelmatch/patches/{pid}/versions/{n}", tags=["levelmatch"])
+    async def lm_label_version(pid: str, n: int, req: LmVersionRequest):
+        """Cameron's label for version n ("Softer", "Bolder"; kept as the version's `tag`) and his pick. label
+        null clears it, and a label another version of the patch has moves here. picked true picks n, false
+        clears the pick when it is n. Answers the patch, as GET /api/levelmatch/patches/{pid} does."""
+        try:
+            return await asyncio.to_thread(levelmatch.label_version, pid, n, **req.model_dump(exclude_unset=True))
+        except LmNotFound as err:
+            return JSONResponse({"error": str(err)}, status_code=404)
 
     @app.post("/api/levelmatch/patches/{pid}/listen", tags=["levelmatch"])
     async def lm_listen(pid: str, req: LmListenRequest = LmListenRequest()):

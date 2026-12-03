@@ -68,7 +68,7 @@ export function EffectBrowser({ title, chain, freePositions, freeDsp, onPick, on
               const reason = whyNot(e);
               return (
                 <li key={e.name}>
-                  <button className="fx-item" disabled={!!reason} onClick={() => onPick(e.name)}>
+                  <button type="button" className="fx-item" disabled={!!reason} onClick={() => onPick(e.name)}>
                     <span className="fx-name">{e.name}</span>
                     <span className="fx-meta">
                       {e.positions === 2 ? (byEffect ? "2 screens · " : "2 positions · ") : ""}

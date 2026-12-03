@@ -29,7 +29,7 @@ export function Backups({ onClose }: { onClose: () => void }) {
 
   return (
     <aside className="detail backups" aria-labelledby="backups-title">
-      <button className="detail-close" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
+      <button type="button" className="detail-close icon-button bare" onClick={onClose} aria-label="Close"><Icon name="close" size={16} /></button>
       <h2 id="backups-title" className="detail-name">Backups</h2>
       <p className="detail-note">One is kept every time the pedal is plugged in and something changed.</p>
       {error && <p className="detail-note error">{error}</p>}
@@ -41,7 +41,7 @@ export function Backups({ onClose }: { onClose: () => void }) {
           const shown = open === b.name;
           return (
             <li key={b.name} className="backup">
-              <button className="backup-head" aria-expanded={shown} onClick={() => setOpen(shown ? null : b.name)} disabled={!b.changed.length}>
+              <button type="button" className="backup-head" aria-expanded={shown} onClick={() => setOpen(shown ? null : b.name)} disabled={!b.changed.length}>
                 <span className="backup-when">{when(b.time)}</span>
                 <span className="backup-what">
                   {b.first ? `${b.slots} slots` : b.changed.length ? `${b.changed.length} changed` : "no changes"}
@@ -57,7 +57,7 @@ export function Backups({ onClose }: { onClose: () => void }) {
                         {c.was ?? "Empty"} <span aria-hidden="true">→</span><span className="visually-hidden"> became </span> {c.now ?? "Empty"}
                       </span>
                       {before && c.was !== null && (
-                        <button className="link-button" onClick={() => putBack(before, c.slot, c.was)}>
+                        <button type="button" className="link-button" onClick={() => putBack(before, c.slot, c.was)}>
                           Put back
                         </button>
                       )}

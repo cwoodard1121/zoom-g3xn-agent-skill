@@ -350,7 +350,7 @@ export function TalkSheet() {
           <span className="talk-source">
             {talk.state === "listening" ? `${talk.mic === "phone" ? "your phone" : "this computer"} · let go when you're done` : ""}
           </span>
-          <button className="talk-close" onClick={() => setShown(false)} aria-label="Close">
+          <button className="icon-button bare talk-close" onClick={() => setShown(false)} aria-label="Close">
             <Icon name="close" size={18} />
           </button>
         </header>
