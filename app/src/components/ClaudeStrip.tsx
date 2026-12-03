@@ -148,7 +148,10 @@ function lastLine(m: ChatMessage, busy: boolean): string {
 
 /** One line for what a tool call did, in the pedal's terms. */
 /** Tools that only look (the conversation shows what Claude changed, not what it read). */
-const LOOKS = new Set(["pedal_status", "get_patch", "list_patches", "effect_details", "find_effects", "saved_gigs", "get_gig", "export_gig"]);
+const LOOKS = new Set([
+  "pedal_status", "get_patch", "list_patches", "effect_details", "find_effects", "saved_gigs", "get_gig", "export_gig",
+  "level_match_status", "level_match_decisions", "level_match_job",
+]);
 
 export function changesOnly(tools: ChatTool[] | undefined): ChatTool[] {
   return (tools ?? []).filter((t) => !LOOKS.has(t.name) && !t.name.includes("Search"));
@@ -173,6 +176,28 @@ export function describe(t: ChatTool): string {
       return `Save in slot ${i.slot}`;
     case "tuner":
       return i.on ? "Tuner on" : "Tuner off";
+    case "level_match_measure":
+      if (i.version != null) return `Measure ${i.patch} v${i.version}`;
+      return i.from_version != null || i.tone != null ? `Try a new version of ${i.patch}` : `Measure ${i.patch}`;
+    case "level_match_record":
+      return `Record DI ${i.clip}`;
+    case "level_match_listen":
+      return `Listen to ${i.patch}`;
+    case "level_match_check":
+      return i.kind === "probe" ? "Probe the loop" : "Calibrate";
+    case "level_match_hiz":
+      return "Measure the Hi-Z gain";
+    case "level_match_note":
+      return `Note on ${i.patch}`;
+    case "level_match_decide": {
+      const decision = String(i.decision || "decide");
+      return `${decision.charAt(0).toUpperCase()}${decision.slice(1)} ${i.patch}`;
+    }
+    case "level_match_save":
+      return `Save ${i.patch}${i.slot != null ? ` in slot ${i.slot}` : ""}`;
+    case "level_match_setup":
+    case "level_match_patch":
+      return "Set up level match";
     default:
       return t.name.replace(/_/g, " ");
   }

@@ -2,7 +2,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { api, ApiError, subscribe } from "./api";
-import type { ChatInfo, ChatMessage, GigSummary, Guitars, HistorySummary, PedalEvent, PedalModel, StageMove, Status, TalkInfo, TalkState, Tone } from "./api";
+import type {
+  ChatInfo, ChatMessage, GigSummary, Guitars, HistorySummary, LevelMatchEvent, LmDone, LmJob, LmMark, PedalEvent, PedalModel, StageMove,
+  Status, TalkInfo, TalkState, Tone,
+} from "./api";
 
 /** Until the daemon says which pedal it is on (and for older daemons, which only know this one). */
 const G3XN: PedalModel = {
@@ -33,6 +36,17 @@ interface State {
   stageHeard: { text: string; n: number; since: number | null; exact: boolean } | null;
   /** The last move for the stage from outside it (the API, Claude's stage tool). */
   stageMove: { move: StageMove; n: number; since: number | null } | null;
+  /** Level match as its events tell it: the running job, the live input level while it records or
+   * listens, and counters (`rev`, `done.n`) that tell a screen to read the session again. */
+  levelmatch: {
+    job: LmJob | null;
+    level: { db: number; peak_db: number; recording: boolean; seconds: number; marks: LmMark[] } | null;
+    rev: number;
+    changed: string | null;
+    done: (LmDone & { n: number }) | null;
+  };
+  /** The daemon has level match installed: the "Levels" rail link shows only then. */
+  lmInstalled: boolean;
 }
 
 type Action =
@@ -41,7 +55,8 @@ type Action =
   | { type: "live-read"; tone: Tone | null }
   | { type: "chat-read"; info: ChatInfo }
   | { type: "talk-read"; info: TalkInfo }
-  | { type: "guitars-read"; info: Guitars };
+  | { type: "guitars-read"; info: Guitars }
+  | { type: "lm-read"; installed: boolean };
 
 /** The conversation with one more event applied: Claude's reply is the last message. */
 function chatWith(chat: State["chat"], a: Extract<PedalEvent, { type: "chat" }>): State["chat"] {
@@ -65,6 +80,24 @@ function chatWith(chat: State["chat"], a: Extract<PedalEvent, { type: "chat" }>)
       return { ...chat, busy: false, messages };
     case "new":
       return { ...chat, busy: false, messages: [] };
+  }
+}
+
+/** Level match with one more event applied. */
+function levelMatchWith(lm: State["levelmatch"], a: LevelMatchEvent): State["levelmatch"] {
+  switch (a.kind) {
+    case "job":
+      return { ...lm, job: a.job, level: a.job ? lm.level : null };
+    case "level": {
+      const { type: _type, kind: _kind, ...level } = a;
+      return { ...lm, level };
+    }
+    case "changed":
+      return { ...lm, rev: lm.rev + 1, changed: a.patch };
+    case "done": {
+      const { type: _type, kind: _kind, ...done } = a;
+      return { ...lm, rev: lm.rev + 1, done: { ...done, n: (lm.done?.n ?? 0) + 1 }, job: null, level: null };
+    }
   }
 }
 
@@ -102,6 +135,10 @@ function reduce(s: State, a: Action): State {
       return { ...s, gigs: { list: a.gigs, active: a.active } };
     case "chat":
       return { ...s, chat: chatWith(s.chat, a) };
+    case "levelmatch":
+      return { ...s, levelmatch: levelMatchWith(s.levelmatch, a) };
+    case "lm-read":
+      return { ...s, lmInstalled: a.installed };
     case "chat-read":
       return { ...s, chat: { messages: a.info.messages, busy: a.info.busy, available: a.info.available } };
     case "talk-read":
@@ -177,6 +214,8 @@ export function PedalProvider({ children }: { children: ReactNode }) {
     stageMove: null,
     remoteSeen: 0,
     guitars: { slots: {}, names: [] },
+    levelmatch: { job: null, level: null, rev: 0, changed: null, done: null },
+    lmInstalled: false,
   });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [copyOf, setCopyOf] = useState<CopyOf | null>(null);
@@ -188,6 +227,7 @@ export function PedalProvider({ children }: { children: ReactNode }) {
         (e) => {
           dispatch(e);
           if (e.type === "backup") say(e.problem ? `Pedal not backed up: ${e.problem}` : "Pedal backed up: something changed since last time", !!e.problem);
+          if (e.type === "levelmatch" && e.kind === "done" && e.error && e.error !== "stopped") say("Level match: " + e.error, true);
         },
         (open) => dispatch({ type: "linked", open }),
       ),
@@ -199,6 +239,11 @@ export function PedalProvider({ children }: { children: ReactNode }) {
     api.chat().then((info) => dispatch({ type: "chat-read", info }), () => {});
     api.talk().then((info) => dispatch({ type: "talk-read", info }), () => {});
     api.guitars().then((info) => dispatch({ type: "guitars-read", info }), () => {});   // older daemons: none
+    // Level match never fails on a daemon that has it, so an error is an older daemon (404).
+    api.levelMatch().then(
+      (lm) => dispatch({ type: "lm-read", installed: lm.installed === true }),
+      () => dispatch({ type: "lm-read", installed: false }),
+    );
   }, [state.linked]);
 
   const say = useCallback((text: string, error = false) => {

@@ -1,0 +1,256 @@
+// The rig bar: how the rig is wired (one cable or two channels), which cable is in, the sound
+// devices, the loop's numbers, Probe, Hi-Z gain and Calibrate with their checks, the running job and
+// the live input level while a recording or a listen runs.
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import type { LevelMatch, LmCable, LmClip, LmDevices, LmProbe, LmRigRequest, LmSetup } from "../api";
+import { usePedal } from "../pedal";
+
+const SETUPS: { setup: LmSetup; label: string }[] = [
+  { setup: "swap", label: "One cable" },
+  { setup: "split", label: "Two channels" },
+];
+const CABLES = [
+  { cable: "guitar", label: "Guitar in", toast: "Guitar in. Guitar volume at 9. Record a DI or listen." },
+  { cable: "aux", label: "Aux in", toast: "Aux in. Probe, calibrate or measure." },
+] as const;
+const CHECKS = [
+  { kind: "probe", label: "Probe" },
+  { kind: "calibrate", label: "Calibrate" },
+  { kind: "hiz", label: "Hi-Z gain" },
+] as const;
+const METER = Array.from({ length: 30 }, (_, i) => -60 + 2 * i); // each segment's floor, in dBFS
+const NO_GAIN = "calibrate with solve gain first: the playback gain is not solved on this rig";
+const NO_HIZ = "measure the Hi-Z gain first";
+
+/** A dB number with its sign, and a true minus. */
+export const signed = (x: number, digits = 1) => `${x < 0 ? "−" : "+"}${Math.abs(x).toFixed(digits)}`;
+export const clock = (t: number) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+/** Why the cable stops an action that needs `need` in the pedal input, in the daemon's words.
+ * Null when that cable is in, and on the split rig, which has no cable to move. */
+export function cableWhy(cable: LmCable | null, need: "guitar" | "aux"): string | null {
+  if (cable === need || cable === "split") return null;
+  if (cable === null) return "say which cable is in first: Guitar in or Aux in";
+  return need === "aux"
+    ? "the guitar is plugged in: put the aux cable in the pedal input, then press Aux in"
+    : "the aux cable is plugged in: plug the guitar into the pedal, then press Guitar in";
+}
+
+/** A DI's name in a picker, with why it can't be played on this rig. */
+export const clipLabel = (c: LmClip, setup: LmSetup) =>
+  `${c.name}${c.setup !== setup ? ` (${c.setup} rig)` : c.clipped ? " (clipped)" : ""}`;
+
+export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatch) => void }) {
+  const { act, levelmatch } = usePedal();
+  const [devices, setDevices] = useState<LmDevices | null>(null);
+  const [solvePick, setSolvePick] = useState<"gain" | "offset">("offset");
+  const [clip, setClip] = useState(""); // "": the newest DI of the rig's setup
+  const [start, setStart] = useState("5");
+  const [length, setLength] = useState("15");
+
+  useEffect(() => {
+    api.lmDevices().then(setDevices, () => {});
+  }, []);
+
+  const { rig } = lm;
+  const split = rig.setup === "split";
+  const job = levelmatch.job ?? lm.job;
+  const busy = job !== null;
+  const setRig = async (req: LmRigRequest, toast?: (s: LevelMatch) => string) => {
+    const s = await act(() => api.lmRig(req), toast);
+    if (s) onState(s);
+  };
+
+  // Why Probe and Calibrate can't run yet, in the daemon's own words.
+  const auxWhy = cableWhy(lm.cable, "aux");
+  const calibrateWhy =
+    auxWhy ??
+    (split && rig.hiz_at === null ? NO_HIZ
+      : !lm.clips.some((c) => c.setup === rig.setup) ? `record a DI on the ${rig.setup} rig first: calibrate plays one`
+      : null);
+  const usable = (c: LmClip) => c.clipped === 0 && c.setup === rig.setup;
+  const clipName = lm.clips.some((c) => c.name === clip && usable(c)) ? clip : "";
+  const solve = split ? "offset" : rig.calibrated_at === null ? "gain" : solvePick;
+  const calibrate = () =>
+    act(() => api.lmCalibrate({ clip: clipName || undefined, start_s: Number(start), seconds: Number(length), solve }));
+
+  // The last probe's marker or mute reading, until another job runs. LmRig keeps neither.
+  const probe = lm.last?.job.kind === "probe" && lm.last.error === null && lm.last.result ? (lm.last.result as LmProbe) : null;
+  const probeDb = probe && (split ? probe.mute_db : probe.marker_db);
+  const level = levelmatch.level;
+
+  return (
+    <section className="lm-rig" aria-labelledby="rig-title">
+      <h2 id="rig-title">Rig</h2>
+      <div className="lm-row">
+        <span className="segmented" role="group" aria-label="Rig setup">
+          {SETUPS.map(({ setup, label }) => (
+            <button
+              key={setup}
+              aria-pressed={rig.setup === setup}
+              disabled={busy}
+              onClick={() =>
+                setup !== rig.setup &&
+                setRig({ setup }, (s) =>
+                  setup === "swap" ? "One cable. Press Guitar in or Aux in."
+                  : s.rig.hiz_at === null ? "Two channels. Hi-Z gain first, then Probe."
+                  : "Two channels. Probe, then record.")
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </span>
+        {split ? (
+          <>
+            <p>Guitar → Hi-Z channel · aux → pedal</p>
+            <button className="button" disabled={busy} onClick={() => act(() => api.lmHiz())}>Hi-Z gain</button>
+            <span className="vfd">{rig.hiz_gain_db === null ? "not measured" : `${signed(rig.hiz_gain_db)} dB`}</span>
+          </>
+        ) : (
+          <span className="segmented" role="group" aria-label="Cable">
+            {CABLES.map(({ cable, label, toast }) => (
+              <button key={cable} aria-pressed={lm.cable === cable} disabled={busy} onClick={() => cable !== lm.cable && setRig({ cable }, () => toast)}>
+                {label}
+              </button>
+            ))}
+          </span>
+        )}
+      </div>
+      {split && (
+        <p className="lm-hint">One time: plug the aux into the Hi-Z channel, press Hi-Z gain, then put the aux back in the pedal and press Probe</p>
+      )}
+      <div className="lm-hint">
+        <p>Do Not Disturb on, BenQ volume 100 %, monitor dial untouched.</p>
+        {split && (
+          <>
+            <p>Leave both channels' gain, fader and monitor send where they are. Nothing can see the Hi-Z channel's own gain knob.</p>
+            <p>Guitar volume at 0 while the pedal plays.</p>
+          </>
+        )}
+      </div>
+
+      <div className="lm-row">
+        <label className="field">
+          <span>Output</span>
+          <select value={rig.output} disabled={busy} onChange={(e) => setRig({ output: e.target.value })}>
+            {withCurrent(devices?.outputs, rig.output).map((name) => <option key={name}>{name}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          <span>Input</span>
+          <select value={rig.input} disabled={busy} onChange={(e) => setRig({ input: e.target.value })}>
+            {withCurrent(devices?.inputs, rig.input).map((name) => <option key={name}>{name}</option>)}
+          </select>
+        </label>
+      </div>
+      {devices?.problem && <p className="detail-note error">{devices.problem}</p>}
+
+      <ul className="lm-readouts" aria-label="The loop">
+        <li className="vfd">playback gain {signed(rig.playback_gain_db)} dB</li>
+        <li className="vfd">recorder offset {signed(rig.offset_db)} dB</li>
+        <li className="vfd">delay {rig.delay_ms === null ? "–" : `${rig.delay_ms.toFixed(1)} ms`}</li>
+        <li className="vfd">Empty baseline {rig.baseline_slope === null ? "–" : rig.baseline_slope.toFixed(2)}</li>
+        <li className="vfd">{rig.probed_at === null ? "not probed" : `probed ${clock(rig.probed_at)}`}</li>
+        <li className="vfd">{rig.calibrated_at === null ? "not calibrated" : `calibrated ${clock(rig.calibrated_at)}`}</li>
+        {probe && (
+          <li className="vfd">
+            {split ? "mute" : "marker"} {probeDb === null ? "–" : `${signed(probeDb, split ? 1 : 2)} dB`}
+          </li>
+        )}
+      </ul>
+
+      <div className="lm-row">
+        <button className="button primary" disabled={busy || auxWhy !== null} title={auxWhy ?? undefined} onClick={() => act(() => api.lmProbe())}>
+          Probe
+        </button>
+        {!split && (
+          <span className="segmented" role="group" aria-label="Solve">
+            <button aria-pressed={solve === "gain"} onClick={() => setSolvePick("gain")}>Gain</button>
+            <button
+              aria-pressed={solve === "offset"}
+              disabled={rig.calibrated_at === null}
+              title={rig.calibrated_at === null ? NO_GAIN : undefined}
+              onClick={() => setSolvePick("offset")}
+            >
+              Offset
+            </button>
+          </span>
+        )}
+        <label className="field">
+          <span>DI</span>
+          <select value={clipName} onChange={(e) => setClip(e.target.value)}>
+            <option value="">Newest DI</option>
+            {lm.clips.map((c) => (
+              <option key={c.name} value={c.name} disabled={!usable(c)}>{clipLabel(c, rig.setup)}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>Start (s)</span>
+          <input type="number" min={0} step={1} value={start} onChange={(e) => setStart(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Length (s)</span>
+          <input type="number" min={1} step={1} value={length} onChange={(e) => setLength(e.target.value)} />
+        </label>
+        <button className="button primary" disabled={busy || calibrateWhy !== null} title={calibrateWhy ?? undefined} onClick={calibrate}>
+          Calibrate
+        </button>
+      </div>
+      {!split && <p className="lm-hint">After the monitor dial moves, calibrate with Offset before you record another DI.</p>}
+
+      <div className="lm-checks">
+        {CHECKS.map(({ kind, label }) => {
+          const checks = rig.checks.filter((c) => c.kind === kind);
+          if (!checks.length) return null;
+          return (
+            <div key={kind}>
+              <h3>{label}</h3>
+              <ul>
+                {checks.map((c) => (
+                  <li key={c.name}>
+                    <span className={`led ${c.passed ? "lm-pass" : "lm-fail"}`} aria-label={c.passed ? "passed" : "failed"} />
+                    {c.text}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+
+      {job && (
+        <div className="lm-job" role="status">
+          <span className="vfd">{job.doing || job.kind}</span>
+          <span className="meter-bar" aria-hidden="true">
+            {job.progress !== null && <span style={{ width: `${Math.min(job.progress, 1) * 100}%` }} />}
+          </span>
+          <button className="button" onClick={() => act(() => api.lmStop(job.kind === "record"))}>
+            {job.kind === "record" ? "Stop and keep" : "Cancel"}
+          </button>
+        </div>
+      )}
+
+      {level && (
+        <div className="lm-meter">
+          <span className="tuner-meter compact" aria-hidden="true">
+            {METER.map((floor) => {
+              const peak = level.peak_db > floor && level.peak_db <= floor + 2;
+              return <span key={floor} className={`seg${level.db > floor ? " lit" : ""}${peak ? " lm-peak" : ""}`} />;
+            })}
+          </span>
+          <span className="vfd">{level.db.toFixed(0)} dBFS</span>
+          <span>{level.recording ? `recording ${level.seconds.toFixed(1)} s` : "waiting for you to play"}</span>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** A device list with the rig's own name in it, even when that device isn't listed. */
+function withCurrent(names: string[] | undefined, current: string): string[] {
+  const list = names ?? [];
+  return list.includes(current) ? list : [current, ...list];
+}
