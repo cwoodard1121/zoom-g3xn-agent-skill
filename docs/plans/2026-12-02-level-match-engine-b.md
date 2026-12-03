@@ -78,9 +78,9 @@ A block is ticked here when its Track B caller is wired, not only typed in `api.
 19. B5: the guard for no connected pedal uses the Tone screen's words. `ToneView.tsx` is not Track B's file, so `NoTone` stays where it is. The guard reads "Plug the G3Xn in over USB. It connects by itself." with no semicolon.
 20. B5: a built queue gives the toast "The queue holds N patches."
 21. B5: the B5 commit also stages `LevelPatch.tsx`, because it now exports `STATUS`. The queue uses those status words.
-22. B6: `level_match_measure` with no `version`, `from_version` or `tone` reads "Measure <patch>" in the Claude strip. The daemon then measures the newest version, so "Try a new version" would be wrong.
+22. B6: `level_match_measure` with no `version`, `from_version` or `tone` reads "Measure <patch>" in the Claude strip. The daemon then measures the newest version and makes no new one, so the strip does not say "Try a new version".
 23. B6: the 760 px rules for the level match classes sit in their own block at the end of the level match section, as the stage side panel's rule does. There `.lm-decide` gets `bottom: 58px`, like `.tone-actions`, because the rail is sticky on a phone.
-24. B6: the units in the metrics table ("dB", "LUFS") are in Archivo with no uppercase. Michroma in `.plan-table th` would turn "dB" into "DB".
+24. B6: the units in the metrics table ("dB", "LUFS") are in Archivo with no uppercase. The Michroma of `.plan-table th` sets every letter uppercase, and "dB" then reads "DB".
 
 ## Notes for the next agent
 
@@ -97,5 +97,8 @@ A block is ticked here when its Track B caller is wired, not only typed in `api.
 11. The `lm-` classes `LevelPatch` adds in B4: `lm-patch`, `lm-head`, `lm-name`, `lm-steps`, `lm-actions`, `lm-marks`, `lm-metrics` (on the table inside `.plan`), `lm-other-rig` (on `th` and `td`), `lm-versions`, `lm-listens`, `lm-notes`, `lm-decide`. It also reuses `lm-row` and `lm-hint`. A step's state is in `data-status` on its `li` (todo, doing, done or skipped), not in a class.
 12. B6: `.lm-patch` sits on the aluminium. `.detail-note.error` there needs a dark red. The light red of `.detail-note.error` is for dark panels. Numbers on the aluminium sit in `span.vfd` or `li.vfd`, so they are on glass.
 13. The `lm-` classes the view adds in B5: `lm-queue` (the `ol`), `lm-item` (each button, with `.is-open`, `.is-removed` and `data-status`), `lm-start` (the start panel). `.lm-item` holds `span.led`, a `span` with `b` (the song) and `small` (the patch name), and `span.vfd` (the slot). The view's two `.link-button`s sit on the aluminium.
-14. After B6 the class check prints nothing. Every Track B task and interface block is ticked. The merged sim run (plan Verification 4 and 5) is the next check of this screen. No run so far opened the app.
-15. B6 adds `.lm-rig` and `.lm-decide` to the dark-surface lists for `.button`, `.button.primary` and glass fields. `.lm-actions` and `.lm-start` fields join the light field list. `.lm-decide .button.danger` joins the stage's light-red danger rule. `.levels .link-button` joins the GitHub panel's link rule for the aluminium.
+14. After B6 the class check prints nothing. Every Track B task and interface block is ticked. Nothing on this screen has run in a browser yet. Only `npm run build` and the class check ran. The merged sim run (plan Verification 4 and 5) is the first real check.
+15. B6 adds `.lm-rig` and `.lm-decide` to the dark-surface lists for `.button`, `.button.primary` and glass fields. `.lm-actions` and `.lm-start` fields join the light field list. `.lm-decide .button.danger` joins the stage's light-red danger rule. `.levels .link-button` joins the GitHub panel's link rule for the aluminium. `.lm-rig` and `.lm-patch` have one `minmax(0, 1fr)` column, so a canvas or a wide select cannot widen the page.
+16. The merged sim run: watch the browser console on the first `done` of each job kind. `doneToast` and `LevelPatch` read the result and patch shapes as the spec gives them. A missing field throws inside an effect, and the screen goes blank.
+17. The merged sim run: at 760 px, check the rig bar for sideways scroll. Long device names in the selects are the likely cause. The live meter is 7 px segments there.
+18. A queue click that the daemon refuses (a job on that patch) leaves `lm.current` on the old patch. A later `show` from Claude for that old patch then changes nothing on the screen, because `lm.current` did not change.

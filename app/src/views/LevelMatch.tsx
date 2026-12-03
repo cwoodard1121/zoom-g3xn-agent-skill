@@ -60,7 +60,8 @@ export function LevelMatch() {
   else if (status?.connection !== "connected") guard = "Reading the pedal…";
   else if (lm && !lm.available) guard = lm.problem;
 
-  const open = lm?.queue.some((p) => p.id === current) ? current : lm?.queue[0]?.id ?? null;
+  // The patch on screen: the one picked here, else the session's, else the first in the queue.
+  const open = [current, lm?.current].find((id) => id && lm?.queue.some((p) => p.id === id)) ?? lm?.queue[0]?.id ?? null;
 
   return (
     <section aria-labelledby="levels-title">

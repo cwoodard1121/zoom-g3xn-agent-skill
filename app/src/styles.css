@@ -1520,11 +1520,12 @@ select { cursor: pointer; }
 .lm-hint p { margin: 0; }
 .lm-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
 .lm-row p { margin: 0; }
-.lm-row .field { margin-bottom: 0; }
+.lm-row .field { margin-bottom: 0; min-width: 0; max-width: 100%; }
+.lm-row select { max-width: 100%; }
 
 /* The rig bar */
 .lm-rig {
-  display: grid; gap: 12px; margin-top: 18px; padding: 14px 18px 16px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 18px; padding: 14px 18px 16px;
   background:
     repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 3px),
     linear-gradient(180deg, #2b2d31, var(--plate-black));
@@ -1579,7 +1580,7 @@ select { cursor: pointer; }
 .lm-start .field, .lm-start select { margin: 0; width: 100%; }
 
 /* One patch */
-.lm-patch { display: grid; gap: 14px; min-width: 0; }
+.lm-patch { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 .lm-patch > h3 { margin: 8px 0 0; font: 400 11px/1 var(--engraved); letter-spacing: 0.24em; text-transform: uppercase; color: var(--ink-dim); }
 .lm-patch .detail-note.error { margin: 0; color: #9d1d14; }
 .lm-head h2 { margin: 0; font: 400 18px/1.2 var(--engraved); letter-spacing: 0.1em; text-transform: uppercase; overflow-wrap: anywhere; }
@@ -1655,4 +1656,6 @@ select { cursor: pointer; }
   .lm-rig { padding: 12px; }
   .lm-decide { bottom: 58px; }
   .lm-decide .button { flex: 1 1 auto; min-height: 44px; }
+  .lm-meter .tuner-meter.compact { gap: 2px; }
+  .lm-meter .tuner-meter.compact .seg { width: 7px; }
 }
