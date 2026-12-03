@@ -41,11 +41,12 @@ export function WaveView({ wave, label }: { wave: LmWave | null; label?: string 
     g.fillStyle = ink("--vfd-ghost");
     g.fillRect(0, Math.round(half / 2), w, 1);
     g.fillRect(0, Math.round(half * 1.5), w, 1);
-    if (!wave || !(wave.seconds > 0)) return;
-
-    const x = (s: number) => (s / wave.seconds) * w;
+    if (!wave) return;
     band(g, wave.di, 0, half, w, ink("--plate-dim"), 0.5, null);
     band(g, wave.take, half, half, w, ink("--vfd"), 1, ink("--vfd-bright"));
+    if (!(wave.seconds > 0)) return; // no length: no times to place
+
+    const x = (s: number) => (s / wave.seconds) * w;
     g.font = `14px ${ink("--readout")}`;
 
     // Seconds along the bottom, every 10 s of the clip.

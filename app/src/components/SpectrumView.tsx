@@ -42,6 +42,9 @@ export function SpectrumView({ spectrum, highlight }: { spectrum: LmSpectrum | n
     const y = (db: number) => ((top - db) / SPAN) * tall;
     const curves = spectrum.curves.map((c) => ({ ...c, kind: kindOf(c, highlight) }));
     curves.sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
+    g.beginPath();
+    g.rect(0, 0, w, tall); // a curve that runs off the scale stays off the Hz labels
+    g.clip();
     for (const c of curves) {
       g.beginPath();
       let pen = false; // a missing value lifts the pen

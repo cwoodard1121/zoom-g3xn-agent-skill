@@ -61,6 +61,7 @@ A block is ticked here when its Track B caller is wired, not only typed in `api.
 2. B3 item 7: the clip picker starts with the option "Newest DI". It sends no `clip`, so the daemon picks the newest clip of the rig's setup. A disabled clip names its reason: "(split rig)", "(swap rig)" or "(clipped)".
 3. B3 item 7: when the cable blocks Probe or Calibrate, the button's title is the daemon's 409 text for that cable.
 4. B3: the cable buttons and the device pickers are disabled while a job runs, like the setup switch. `PUT /rig` refuses them then anyway.
+5. Contract gap, B2: the spec does not say if `LmWave.seconds` is the real excerpt length or the patch's 0 ("to the end of the clip"). `WaveView` draws both envelopes whatever `seconds` holds, because columns need no time. With `seconds` 0 it leaves out the marks, the stomps and the seconds along the bottom.
 
 ## Notes for the next agent
 
@@ -71,3 +72,6 @@ A block is ticked here when its Track B caller is wired, not only typed in `api.
 5. The `lm-` classes after B3: `lm-checks`, `lm-fail`, `lm-glass` (and `lm-glass tall`), `lm-hint`, `lm-job`, `lm-legend`, `lm-meter`, `lm-pass`, `lm-peak`, `lm-readouts`, `lm-rig`, `lm-row`. No id or aria attribute holds `lm-`.
 6. B6 in `LevelRig`: `.lm-rig h2` is the Michroma label. Its text is "Rig", so the CSS sets it uppercase. `.lm-rig .field` holds the selects and the number fields on the black panel. `.lm-checks` holds one `div` per kind with an `h3` and a `ul`. Each check's LED is `span.led.lm-pass` (lit green) or `span.led.lm-fail` (lit red). `.lm-job .meter-bar` is a `span` and needs a block size. `.lm-peak` is the peak segment in `.tuner-meter.compact`. `.lm-readouts` is a `ul` of `li.vfd` readouts.
 7. Interface blocks still open after B3: queue (B5), patches GET and PUT (B4, B5), record, measure, listen, notes, decision, save (B4), wave and spectrum (B4), the event block (B4 lists the marks), and every MCP block (B6 ClaudeStrip).
+8. B6: the class check counts a class in `styles.css` only at a line start or after a space or a comma. So `.led.lm-pass` and `.seg.lm-peak` do not count. Write a selector that puts the `lm-` class after a space, for example `.lm-checks .lm-pass`, or at a line start.
+9. B5: the load effect in `views/LevelMatch.tsx` drops a reply that comes back after a newer read started. `changed` and `done` arrive together, and an older reply still shows the finished job in `lm.job`. Keep that guard when the stub's body is replaced.
+10. The merged sim run: check that the rig bar leaves its busy state after each job. The rig bar reads `levelmatch.job ?? lm.job`, so a session read that still holds the job after `done` keeps it busy.

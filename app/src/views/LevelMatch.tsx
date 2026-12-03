@@ -11,9 +11,15 @@ export function LevelMatch() {
   const { linked, levelmatch } = usePedal();
   const [lm, setLm] = useState<LmState | null>(null);
 
+  // Read again on every change. A reply that comes back after a newer read started is dropped:
+  // `changed` and `done` arrive together, and an older reply still shows the finished job.
   useEffect(() => {
     if (!linked) return;
-    api.levelMatch().then(setLm, () => setLm(null));
+    let gone = false;
+    api.levelMatch().then((s) => !gone && setLm(s), () => !gone && setLm(null));
+    return () => {
+      gone = true;
+    };
   }, [linked, levelmatch.rev]);
 
   return (
