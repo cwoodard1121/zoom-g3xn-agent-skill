@@ -1651,6 +1651,34 @@ select { cursor: pointer; }
 .lm-decide input { flex: 1 1 auto; min-width: 0; }
 .lm-decide .lm-hint { flex-basis: 100%; }
 
+/* The two Levels pages, one for each cable in the pedal input. Each has its own colour, amber for
+   Guitar in and blue for Aux in, on its tab and along the top of the page. */
+.lm-sides { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 18px; }
+.lm-side-tab {
+  display: grid; gap: 4px; min-width: 220px; padding: 12px 18px; text-decoration: none; color: var(--ink);
+  background: linear-gradient(180deg, #eef0f2, #d3d6da);
+  border: 1px solid var(--edge); border-top: 4px solid var(--edge); border-radius: 2px 2px 0 0;
+}
+.lm-side-tab:hover { background: linear-gradient(180deg, #f8f9fa, #e0e2e5); }
+.lm-side-tab b { font: 400 15px/1.2 var(--engraved); letter-spacing: 0.14em; text-transform: uppercase; }
+.lm-side-tab small { font-size: 13px; color: var(--ink-dim); }
+.lm-side-tab[aria-current="page"] { background: var(--plate-black); color: var(--plate-ink); border-color: #000; }
+.lm-side-tab[aria-current="page"] small { color: var(--plate-dim); }
+.lm-side-tab.lm-side-guitar { border-top-color: var(--vfd); }
+.lm-side-tab.lm-side-aux { border-top-color: #4fa3ff; }
+.lm-side-tab.lm-side-guitar[aria-current="page"] b { color: var(--vfd); }
+.lm-side-tab.lm-side-aux[aria-current="page"] b { color: #8cc8ff; }
+.lm-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding-top: 18px; border-top: 4px solid var(--edge); }
+.lm-side.lm-side-guitar { border-top-color: var(--vfd); }
+.lm-side.lm-side-aux { border-top-color: #4fa3ff; }
+.lm-side > .lm-rig, .lm-side > .levels, .lm-side > .lm-all-entry { margin-top: 0; }
+.lm-side-head h2 { margin: 0; font: 400 20px/1.2 var(--engraved); letter-spacing: 0.12em; text-transform: uppercase; }
+.lm-side-head p { margin: 6px 0 0; color: var(--ink-dim); max-width: 72ch; }
+.lm-cable { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 600; }
+.lm-cable p { display: flex; align-items: center; gap: 10px; margin: 0; }
+.lm-cable[data-ready="true"] .led { background: var(--go); box-shadow: 0 0 7px var(--go); }
+.lm-cable[data-ready="false"] .led { background: var(--led); box-shadow: 0 0 7px var(--led); }
+
 /* Record all: its own page inside Levels. The song in progress is large on a black unit, so it reads
    from where Cameron stands with the guitar. */
 a.button { text-decoration: none; }
