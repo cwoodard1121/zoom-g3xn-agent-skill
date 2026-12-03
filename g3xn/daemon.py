@@ -102,6 +102,8 @@ class PedalWorker(threading.Thread):
         self._next_watch = 0.0
         self._live_dirty = None
         self._loaded = None                 # the edit buffer last time it was looked at (see _poll_current)
+        self.watchers = []                  # fn(pedal, events) on every idle pass (level match's stomp watcher)
+        self._watchers_lock = threading.Lock()
 
     # --- called from the web server ---
 
@@ -111,6 +113,19 @@ class PedalWorker(threading.Thread):
         future = concurrent.futures.Future()
         self.jobs.put((label, fn, touches, future))
         return future
+
+    def watch(self, fn):
+        """Call fn(pedal, events) on every idle pass between jobs (about every 50 ms), first thing after
+        the pedal's events are read. fn runs on the worker thread, so it may talk to the pedal. A
+        PedalError from it counts as the pedal's; any other error drops that watcher."""
+        with self._watchers_lock:
+            self.watchers.append(fn)
+
+    def unwatch(self, fn):
+        """Stop calling fn. A watcher that is not there is fine."""
+        with self._watchers_lock:
+            if fn in self.watchers:
+                self.watchers.remove(fn)
 
     def snapshot(self):
         return dict(self.extra, type="status", connection=self.connection, problem=self.problem, doing=self.doing,
@@ -209,7 +224,9 @@ class PedalWorker(threading.Thread):
     def _watch(self):
         """Between jobs: pass on what the pedal says, and check it's still there."""
         try:
-            for ev in self.pedal.events():
+            events = self.pedal.events()
+            self._tell_watchers(events)
+            for ev in events:
                 if ev["type"] == "tuner":
                     self.emit(ev)
                 elif ev["type"] == "patch":
@@ -226,6 +243,17 @@ class PedalWorker(threading.Thread):
                 self._poll_current()
         except PedalError:
             self._check_still_there()
+
+    def _tell_watchers(self, events):
+        with self._watchers_lock:
+            watchers = list(self.watchers)
+        for fn in watchers:
+            try:
+                fn(self.pedal, events)
+            except PedalError:
+                raise
+            except Exception:
+                self.unwatch(fn)
 
     def _poll_current(self):
         self._set_current(self.pedal.current())
@@ -734,7 +762,7 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
         def go(p):
             if req.slot is not None and p.current() != req.slot:
                 return {"skipped": "the pedal has moved on from slot %d" % req.slot}
-            fx = _effect_in(p.edit_buffer().chain, req.effect)
+            fx = service.effect_in(p.edit_buffer().chain, req.effect)
             if fx.enabled != req.on:
                 p.stomp(fx.position, req.on)
             view = service.live_view(p)
@@ -1476,22 +1504,6 @@ def add_pedal_options(ap):
                     help="slot used for auditions (default: 150 on the G3Xn, 50 on the B1X FOUR)")
     ap.add_argument("--sim", nargs="?", const="", metavar="BACKUP",
                     help="use a virtual pedal, loaded from a backup folder (default data/pedal_dump if present)")
-
-
-def _effect_in(chain, which):
-    """The effect in `chain` that `which` names: a number (1 = first) or a name ("octave" finds OctFuzz
-    if nothing is called just that)."""
-    if isinstance(which, int) or str(which).strip().isdigit():
-        n = int(which)
-        if not 1 <= n <= len(chain):
-            raise ValueError("this patch has %d effects; there's no effect %d" % (len(chain), n))
-        return chain[n - 1]
-    want = str(which).strip().lower()
-    for match in (lambda name: name == want, lambda name: name.startswith(want), lambda name: want in name):
-        found = [fx for fx in chain if match(fx.name.lower())]
-        if found:
-            return found[0]
-    raise ValueError("this patch has no %s (it has %s)" % (which, ", ".join(fx.name for fx in chain)))
 
 
 def first_pedal(args):
