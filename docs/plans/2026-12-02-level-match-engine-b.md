@@ -9,7 +9,7 @@ Gate: `cd app && npm run build`.
 
 - [x] B1. The contract in api.ts, the state, the rail link
 - [x] B2. Waveform and spectrum canvases
-- [ ] B3. The rig bar
+- [x] B3. The rig bar
 - [ ] B4. One patch: plan, actions, metrics, versions, notes, decisions
 - [ ] B5. The page: guards, start panel, queue
 - [ ] B6. Styles and the Claude strip
@@ -19,15 +19,15 @@ Gate: `cd app && npm run build`.
 A block is ticked here when its Track B caller is wired, not only typed in `api.ts`.
 
 - [x] GET /api/levelmatch
-- [ ] GET /api/levelmatch/devices
-- [ ] PUT /api/levelmatch/rig
+- [x] GET /api/levelmatch/devices
+- [x] PUT /api/levelmatch/rig
 - [ ] POST /api/levelmatch/queue
 - [x] GET /api/levelmatch/decisions?since=&patch=
 - [ ] GET /api/levelmatch/patches/{id}
 - [ ] PUT /api/levelmatch/patches/{id}
-- [ ] POST /api/levelmatch/probe
-- [ ] POST /api/levelmatch/hiz
-- [ ] POST /api/levelmatch/calibrate
+- [x] POST /api/levelmatch/probe
+- [x] POST /api/levelmatch/hiz
+- [x] POST /api/levelmatch/calibrate
 - [ ] POST /api/levelmatch/record
 - [ ] POST /api/levelmatch/patches/{id}/measure
 - [ ] POST /api/levelmatch/patches/{id}/listen
@@ -35,7 +35,7 @@ A block is ticked here when its Track B caller is wired, not only typed in `api.
 - [ ] POST /api/levelmatch/patches/{id}/decision
 - [ ] POST /api/levelmatch/patches/{id}/save
 - [x] GET /api/levelmatch/job
-- [ ] POST /api/levelmatch/job/stop
+- [x] POST /api/levelmatch/job/stop
 - [ ] GET /api/levelmatch/patches/{id}/wave?version=&listen=&columns=
 - [ ] GET /api/levelmatch/patches/{id}/spectrum?versions=1,3
 - [x] POST /api/mode (changed)
@@ -57,7 +57,10 @@ A block is ticked here when its Track B caller is wired, not only typed in `api.
 
 ## Deviations
 
-None yet.
+1. B3 item 6: the probe readout reads `lm.last` only, not the newest `done` event too. The `done` event stays in the app's state after a daemon restart, and the readout must be blank then. The view reads the session again on every `done` event (`levelmatch.rev`), so `lm.last` catches up in one request.
+2. B3 item 7: the clip picker starts with the option "Newest DI". It sends no `clip`, so the daemon picks the newest clip of the rig's setup. A disabled clip names its reason: "(split rig)", "(swap rig)" or "(clipped)".
+3. B3 item 7: when the cable blocks Probe or Calibrate, the button's title is the daemon's 409 text for that cable.
+4. B3: the cable buttons and the device pickers are disabled while a job runs, like the setup switch. `PUT /rig` refuses them then anyway.
 
 ## Notes for the next agent
 
@@ -65,3 +68,6 @@ None yet.
 2. B6: `.lm-glass` needs a CSS width and a CSS height. The canvas bitmap follows its CSS size times the pixel ratio. Without a CSS size the canvas grows on every resize.
 3. B6: `SpectrumView` puts its legend in `ul.chips.lm-legend` with `li.chip` items. Each item sets its own text colour inline from the curve's CSS variable. The items have no `data-group`, so `.chip` gives them no plate. Give `.lm-legend .chip` a dark surface.
 4. B4 renders `WaveView` and `SpectrumView` in `LevelPatch` and takes the temporary use out of `views/LevelMatch.tsx`.
+5. The `lm-` classes after B3: `lm-checks`, `lm-fail`, `lm-glass` (and `lm-glass tall`), `lm-hint`, `lm-job`, `lm-legend`, `lm-meter`, `lm-pass`, `lm-peak`, `lm-readouts`, `lm-rig`, `lm-row`. No id or aria attribute holds `lm-`.
+6. B6 in `LevelRig`: `.lm-rig h2` is the Michroma label. Its text is "Rig", so the CSS sets it uppercase. `.lm-rig .field` holds the selects and the number fields on the black panel. `.lm-checks` holds one `div` per kind with an `h3` and a `ul`. Each check's LED is `span.led.lm-pass` (lit green) or `span.led.lm-fail` (lit red). `.lm-job .meter-bar` is a `span` and needs a block size. `.lm-peak` is the peak segment in `.tuner-meter.compact`. `.lm-readouts` is a `ul` of `li.vfd` readouts.
+7. Interface blocks still open after B3: queue (B5), patches GET and PUT (B4, B5), record, measure, listen, notes, decision, save (B4), wave and spectrum (B4), the event block (B4 lists the marks), and every MCP block (B6 ClaudeStrip).

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { LevelMatch as LmState } from "../api";
+import { LevelRig } from "../components/LevelRig";
 import { SpectrumView } from "../components/SpectrumView";
 import { WaveView } from "../components/WaveView";
 import { usePedal } from "../pedal";
@@ -19,6 +20,7 @@ export function LevelMatch() {
     <section aria-labelledby="levels-title">
       <h1 id="levels-title" className="view-title">Level match</h1>
       {lm && !lm.available && <p className="empty vfd">{lm.problem}</p>}
+      {lm?.available && <LevelRig lm={lm} onState={setLm} />}
       <WaveView wave={null} />
       <SpectrumView spectrum={null} highlight={null} />
     </section>
