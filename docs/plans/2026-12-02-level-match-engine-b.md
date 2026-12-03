@@ -10,7 +10,7 @@ Gate: `cd app && npm run build`.
 - [x] B1. The contract in api.ts, the state, the rail link
 - [x] B2. Waveform and spectrum canvases
 - [x] B3. The rig bar
-- [ ] B4. One patch: plan, actions, metrics, versions, notes, decisions
+- [x] B4. One patch: plan, actions, metrics, versions, notes, decisions
 - [ ] B5. The page: guards, start panel, queue
 - [ ] B6. Styles and the Claude strip
 
@@ -23,24 +23,24 @@ A block is ticked here when its Track B caller is wired, not only typed in `api.
 - [x] PUT /api/levelmatch/rig
 - [ ] POST /api/levelmatch/queue
 - [x] GET /api/levelmatch/decisions?since=&patch=
-- [ ] GET /api/levelmatch/patches/{id}
+- [x] GET /api/levelmatch/patches/{id}
 - [ ] PUT /api/levelmatch/patches/{id}
 - [x] POST /api/levelmatch/probe
 - [x] POST /api/levelmatch/hiz
 - [x] POST /api/levelmatch/calibrate
-- [ ] POST /api/levelmatch/record
-- [ ] POST /api/levelmatch/patches/{id}/measure
-- [ ] POST /api/levelmatch/patches/{id}/listen
-- [ ] POST /api/levelmatch/patches/{id}/notes
-- [ ] POST /api/levelmatch/patches/{id}/decision
-- [ ] POST /api/levelmatch/patches/{id}/save
+- [x] POST /api/levelmatch/record
+- [x] POST /api/levelmatch/patches/{id}/measure
+- [x] POST /api/levelmatch/patches/{id}/listen
+- [x] POST /api/levelmatch/patches/{id}/notes
+- [x] POST /api/levelmatch/patches/{id}/decision
+- [x] POST /api/levelmatch/patches/{id}/save
 - [x] GET /api/levelmatch/job
 - [x] POST /api/levelmatch/job/stop
-- [ ] GET /api/levelmatch/patches/{id}/wave?version=&listen=&columns=
-- [ ] GET /api/levelmatch/patches/{id}/spectrum?versions=1,3
+- [x] GET /api/levelmatch/patches/{id}/wave?version=&listen=&columns=
+- [x] GET /api/levelmatch/patches/{id}/spectrum?versions=1,3
 - [x] POST /api/mode (changed)
 - [x] The pedal routes in spec Threads rule 9 (changed)
-- [ ] event {"type": "levelmatch", "kind": "job" | "level" | "changed" | "done", ...}
+- [x] event {"type": "levelmatch", "kind": "job" | "level" | "changed" | "done", ...}
 - [ ] MCP level_match_status
 - [ ] MCP level_match_setup
 - [ ] MCP level_match_patch
@@ -62,6 +62,16 @@ A block is ticked here when its Track B caller is wired, not only typed in `api.
 3. B3 item 7: when the cable blocks Probe or Calibrate, the button's title is the daemon's 409 text for that cable.
 4. B3: the cable buttons and the device pickers are disabled while a job runs, like the setup switch. `PUT /rig` refuses them then anyway.
 5. Contract gap, B2: the spec does not say if `LmWave.seconds` is the real excerpt length or the patch's 0 ("to the end of the clip"). `WaveView` draws both envelopes whatever `seconds` holds, because columns need no time. With `seconds` 0 it leaves out the marks, the stomps and the seconds along the bottom.
+6. B4: the patch panel has a Target slot field. The interface block for `PUT /patches/{id}` names it, and B4's outline does not. The field shows the slot through `num()` and sends the raw slot. An empty field sends null.
+7. B4: the notes feed shows Cameron's decisions next to Claude's notes, newest first. Send note posts a decision of kind `note`. Without the decisions in the feed, a sent note shows nowhere.
+8. B4: Approve and Deny act on the picked version. The note box text goes with Approve, Deny and Remove as the decision's `text`.
+9. B4: the default DI name is the song in the DI name alphabet. When that name is taken, it gets "-2", "-3" and so on. The trial's `under-the-bridge` exists, and the plan sends no `replace`.
+10. B4: an earlier queue patch counts as saved when its `saved_slot` is set.
+11. B4: once the approved version is the saved version, Save reads "Saved in slot N" and is disabled. Save is hidden while no slot is known (`next_slot` null), and the bar names the reason.
+12. B4: the patch panel lists the stomps a measure replays, read only. Cameron then sees the logged split stomps before the first measure.
+13. B4: on the split rig, Record DI checks the Hi-Z gain before the probe, because the Hi-Z gain comes first on that rig.
+14. B4: `LevelRig.tsx` now exports `signed`, `clock`, `cableWhy` and `clipLabel`, and `LevelPatch` reuses them. So the B4 commit also stages `LevelRig.tsx`.
+15. B4: the clip, start, length, stomp effects and target slot fields are disabled while a job runs on this patch. The daemon refuses `PUT /patches/{id}` then.
 
 ## Notes for the next agent
 
@@ -75,3 +85,5 @@ A block is ticked here when its Track B caller is wired, not only typed in `api.
 8. B6: the class check counts a class in `styles.css` only at a line start or after a space or a comma. So `.led.lm-pass` and `.seg.lm-peak` do not count. Write a selector that puts the `lm-` class after a space, for example `.lm-checks .lm-pass`, or at a line start.
 9. B5: the load effect in `views/LevelMatch.tsx` drops a reply that comes back after a newer read started. `changed` and `done` arrive together, and an older reply still shows the finished job in `lm.job`. Keep that guard when the stub's body is replaced.
 10. The merged sim run: check that the rig bar leaves its busy state after each job. The rig bar reads `levelmatch.job ?? lm.job`, so a session read that still holds the job after `done` keeps it busy.
+11. The `lm-` classes `LevelPatch` adds in B4: `lm-patch`, `lm-head`, `lm-name`, `lm-steps`, `lm-actions`, `lm-marks`, `lm-metrics` (on the table inside `.plan`), `lm-other-rig` (on `th` and `td`), `lm-versions`, `lm-listens`, `lm-notes`, `lm-decide`. It also reuses `lm-row` and `lm-hint`. Each step `li` in `.lm-steps` holds `data-status` (todo, doing, done or skipped), and so does no class.
+12. B6: `.lm-patch` sits on the aluminium. `.detail-note.error` there needs a dark red. The light red of `.detail-note.error` is for dark panels. Numbers on the aluminium sit in `span.vfd` or `li.vfd`, so they are on glass.

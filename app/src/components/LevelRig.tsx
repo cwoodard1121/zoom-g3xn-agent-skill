@@ -3,7 +3,7 @@
 // the live input level while a recording or a listen runs.
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { LevelMatch, LmClip, LmDevices, LmProbe, LmRigRequest, LmSetup } from "../api";
+import type { LevelMatch, LmCable, LmClip, LmDevices, LmProbe, LmRigRequest, LmSetup } from "../api";
 import { usePedal } from "../pedal";
 
 const SETUPS: { setup: LmSetup; label: string }[] = [
@@ -24,8 +24,22 @@ const NO_GAIN = "calibrate with solve gain first: the playback gain is not solve
 const NO_HIZ = "measure the Hi-Z gain first";
 
 /** A dB number with its sign, and a true minus. */
-const signed = (x: number, digits = 1) => `${x < 0 ? "−" : "+"}${Math.abs(x).toFixed(digits)}`;
-const clock = (t: number) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+export const signed = (x: number, digits = 1) => `${x < 0 ? "−" : "+"}${Math.abs(x).toFixed(digits)}`;
+export const clock = (t: number) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+/** Why the cable stops an action that needs `need` in the pedal input, in the daemon's words.
+ * Null when that cable is in, and on the split rig, which has no cable to move. */
+export function cableWhy(cable: LmCable | null, need: "guitar" | "aux"): string | null {
+  if (cable === need || cable === "split") return null;
+  if (cable === null) return "say which cable is in first: Guitar in or Aux in";
+  return need === "aux"
+    ? "the guitar is plugged in: put the aux cable in the pedal input, then press Aux in"
+    : "the aux cable is plugged in: plug the guitar into the pedal, then press Guitar in";
+}
+
+/** A DI's name in a picker, with why it can't be played on this rig. */
+export const clipLabel = (c: LmClip, setup: LmSetup) =>
+  `${c.name}${c.setup !== setup ? ` (${c.setup} rig)` : c.clipped ? " (clipped)" : ""}`;
 
 export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatch) => void }) {
   const { act, levelmatch } = usePedal();
@@ -49,12 +63,9 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
   };
 
   // Why Probe and Calibrate can't run yet, in the daemon's own words.
-  const cableWhy =
-    lm.cable === "aux" || lm.cable === "split" ? null
-    : lm.cable === "guitar" ? "the guitar is plugged in: put the aux cable in the pedal input, then press Aux in"
-    : "say which cable is in first: Guitar in or Aux in";
+  const auxWhy = cableWhy(lm.cable, "aux");
   const calibrateWhy =
-    cableWhy ??
+    auxWhy ??
     (split && rig.hiz_at === null ? NO_HIZ
       : !lm.clips.some((c) => c.setup === rig.setup) ? `record a DI on the ${rig.setup} rig first: calibrate plays one`
       : null);
@@ -151,7 +162,7 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
       </ul>
 
       <div className="lm-row">
-        <button className="button primary" disabled={busy || cableWhy !== null} title={cableWhy ?? undefined} onClick={() => act(() => api.lmProbe())}>
+        <button className="button primary" disabled={busy || auxWhy !== null} title={auxWhy ?? undefined} onClick={() => act(() => api.lmProbe())}>
           Probe
         </button>
         {!split && (
@@ -172,9 +183,7 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
           <select value={clipName} onChange={(e) => setClip(e.target.value)}>
             <option value="">Newest DI</option>
             {lm.clips.map((c) => (
-              <option key={c.name} value={c.name} disabled={!usable(c)}>
-                {c.name}{c.setup !== rig.setup ? ` (${c.setup} rig)` : c.clipped ? " (clipped)" : ""}
-              </option>
+              <option key={c.name} value={c.name} disabled={!usable(c)}>{clipLabel(c, rig.setup)}</option>
             ))}
           </select>
         </label>
