@@ -295,18 +295,21 @@ function Switcher({ open, onClose, lmInstalled }: { open: boolean; onClose: () =
       {shown.length ? (
         <ul className="switcher-list" id="switcher-list" role="listbox" aria-label="Pages">
           {shown.map((d, i) => (
-            <li
-              key={d.key}
-              id={`switcher-${d.key}`}
-              role="option"
-              aria-selected={i === at}
-              className={`switcher-item${i === at ? " active" : ""}`}
-              onMouseMove={() => i !== at && setActive(i)}
-              onClick={() => go(d)}
-            >
-              <Icon name={d.icon} />
-              <span>{d.label}</span>
-              {d.where && <span className="switcher-where">{d.where}</span>}
+            <li key={d.key} role="none">
+              <a
+                id={`switcher-${d.key}`}
+                href={d.href}
+                role="option"
+                tabIndex={-1}
+                aria-selected={i === at}
+                className={`switcher-item${i === at ? " active" : ""}`}
+                onMouseMove={() => i !== at && setActive(i)}
+                onClick={onClose}
+              >
+                <Icon name={d.icon} />
+                <span>{d.label}</span>
+                {d.where && <span className="switcher-where">{d.where}</span>}
+              </a>
             </li>
           ))}
         </ul>

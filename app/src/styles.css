@@ -98,14 +98,14 @@
 .meter { display: grid; grid-template-columns: auto 128px auto; align-items: center; gap: 10px; font-size: var(--fs-ui); line-height: 1; }
 .meter-label { font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.06em; color: var(--c-text-faint); text-transform: uppercase; }
 .meter-bar {
-  height: 8px;
-  background: repeating-linear-gradient(90deg, var(--vfd-ghost) 0 6px, transparent 6px 8px);
+  height: 6px; border-radius: 3px; overflow: hidden;
+  background: var(--c-surface-pressed);
 }
 .meter-bar > span {
-  display: block; height: 100%;
-  background: repeating-linear-gradient(90deg, var(--vfd) 0 6px, transparent 6px 8px);
+  display: block; height: 100%; border-radius: 3px;
+  background: var(--c-accent);
 }
-.meter.over .meter-bar > span { background: repeating-linear-gradient(90deg, var(--led) 0 6px, transparent 6px 8px); }
+.meter.over .meter-bar > span { background: var(--c-bad-fill); }
 .meter.near .meter-text { color: var(--c-warn); }
 .meter.over .meter-text { color: var(--c-bad); }
 .meter-text { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
@@ -1088,7 +1088,8 @@
 .recap-song::before { content: counter(song); display: inline-block; width: 2.2ch; font: 400 12px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--c-text-muted); }
 .recap-tempo { font: 400 12px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--c-text-muted); }
 .recap-tempo b { font-weight: 500; font-size: 16px; color: var(--c-text-strong); }
-.recap-drift { position: relative; height: 22px; display: flex; align-items: center; justify-content: flex-end; font: 400 12px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--c-text); background: linear-gradient(90deg, transparent calc(50% - 1px), var(--c-border-strong) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)); }
+.recap-drift { position: relative; height: 22px; display: flex; align-items: center; justify-content: flex-end; font: 400 12px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--c-text); }
+.recap-drift::before { content: ""; position: absolute; left: calc(50% - 1px); top: 0; bottom: 0; width: 2px; background: var(--c-border-strong); }
 .recap-drift span { position: absolute; top: 7px; height: 8px; border-radius: 2px; background: var(--c-text-faint); }
 .recap-drift.fast span { background: var(--c-warn); }
 .recap-drift.slow span { background: var(--c-aux); }
