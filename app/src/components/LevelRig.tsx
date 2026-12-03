@@ -86,6 +86,13 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
   const probeDb = probe && (split ? probe.mute_db : probe.marker_db);
   // The last test tone's verdict, until another job runs.
   const tone = lm.last?.job.kind === "tone" && lm.last.error === null && lm.last.result ? (lm.last.result as LmTone) : null;
+  // The last job found a patch g3xn did not put on the scratch slot. Clear shows only next to that error.
+  const scratchTaken = lm.last?.error?.includes("press Clear the scratch slot") ? lm.last.error : null;
+  const clearScratch = async () => {
+    const done = await act(() => api.lmClearScratch(), (r) =>
+      r.kept ? `Scratch slot ${r.cleared} cleared. The old patch is kept in ${r.kept}.` : `Scratch slot ${r.cleared} cleared.`);
+    if (done) api.levelMatch().then(onState, () => {});
+  };
   const level = levelmatch.level;
   // The last calibrate failed: Play through waits for one that passes, whatever calibrated_at says.
   const calibrateFailed = rig.checks.some((c) => c.kind === "calibrate" && !c.passed);
@@ -213,6 +220,14 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
         </button>
       </div>
       {tone && <p className={`detail-note${tone.passed ? "" : " error"}`} role="status">Test tone: {tone.verdict}.</p>}
+      {scratchTaken && (
+        <div className="lm-row">
+          <p className="detail-note error" role="alert">{scratchTaken}.</p>
+          <button className="button" disabled={busy} title="Write an Empty patch over the scratch slot. The old patch is kept in a file." onClick={clearScratch}>
+            Clear the scratch slot
+          </button>
+        </div>
+      )}
       {(auxWhy || calibrateWhy) && (
         <p className="lm-hint">
           {auxWhy ? `Probe and Calibrate: ${auxWhy}.` : `Calibrate: ${calibrateWhy}.`}

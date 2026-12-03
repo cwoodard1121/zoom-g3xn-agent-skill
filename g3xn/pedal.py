@@ -39,6 +39,15 @@ class PedalError(RuntimeError):
     pass
 
 
+class ScratchTaken(PedalError):
+    """The scratch slot holds a patch g3xn did not put there. slot and name say which; the text is the CLI's."""
+
+    def __init__(self, slot, name):
+        super().__init__("scratch slot %d holds %r, which g3xn did not put there. Pick an Empty slot with "
+                         "--scratch N / Pedal(scratch=N), or clear it first." % (slot, name))
+        self.slot, self.name = slot, name
+
+
 class Pedal:
     def __init__(self, scratch=None, timeout=2.0, device=None, model=None):
         """device: something with connect() -> (inport, outport) to use instead of
@@ -521,8 +530,7 @@ class Pedal:
         names = {state.get(key) for key in ("scratch_name", "scratch_live", "scratch_pending")} - {None}
         ours = state.get("scratch") == self.scratch and name in names
         if name != "Empty" and not ours:
-            raise PedalError("scratch slot %d holds %r, which g3xn did not put there. Pick an Empty slot with "
-                             "--scratch N / Pedal(scratch=N), or clear it first." % (self.scratch, name))
+            raise ScratchTaken(self.scratch, name)
 
     def _remember_scratch(self, written=None, live=None, pending=None):
         """Keep the scratch slot's names in the state file. written: the slot now stores this name (the

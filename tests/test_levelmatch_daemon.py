@@ -11,6 +11,7 @@ import unittest
 
 import lm_fixtures
 from lm_fixtures import GIG
+from g3xn import Patch
 
 HAVE_NUMPY = importlib.util.find_spec("numpy") is not None
 try:
@@ -201,6 +202,20 @@ class RoutesTest(Calls, unittest.TestCase):
         self.assertEqual(self.ok("GET", LM + "/job"), {"job": None, "last": None})     # nothing started
         self.ready()
         self.refused("POST", LM + "/patches/p106/measure", {}, 409, "p106 has no DI yet")
+
+    def test_clear_the_scratch_slot(self):
+        # Finding A: a leftover patch on the scratch slot. The job says the way out, and the route takes it.
+        self.vp.slots[150] = Patch.blank("UTB v2").encode()
+        self.cable("aux")
+        done = self.finish(self.ok("POST", LM + "/probe", {}))
+        self.assertEqual(done["error"], "scratch slot 150 holds 'UTB v2': press Clear the scratch slot (a copy is "
+                                        "kept) or pick another scratch slot")
+        cleared = self.ok("POST", LM + "/scratch/clear", {})
+        self.assertEqual(cleared["cleared"], 150)
+        self.assertEqual(Patch.load(cleared["kept"]).name, "UTB v2")
+        self.assertEqual(Patch.decode(self.vp.slots[150]).name, "Empty")
+        self.assertIsNone(self.ok("GET", LM + "/job")["last"])
+        self.assertTrue(self.result(self.ok("POST", LM + "/probe", {}))["passed"])
 
     def test_split_calibrate_by_gain(self):
         # Rig event C, Cameron's method: no Hi-Z gain step. Record a take, then calibrate with Gain.
@@ -462,6 +477,7 @@ class BusyRoutesTest(Calls, unittest.TestCase):
         self.refused("POST", "/api/tuner", {"on": True}, 409, BUSY)
         self.refused("POST", "/api/tuner/read", {"seconds": 1}, 409, BUSY)
         self.refused("POST", LM + "/patches/p107/save", {}, 409, BUSY)
+        self.refused("POST", LM + "/scratch/clear", {}, 409, BUSY)
 
 
 @unittest.skipUnless(HAVE_NUMPY, "level match needs numpy: pip install g3xn[levelmatch]")

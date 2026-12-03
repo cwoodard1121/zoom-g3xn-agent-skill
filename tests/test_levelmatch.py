@@ -889,6 +889,51 @@ class EngineTest(unittest.TestCase):
                                      "passed"})
         return tone
 
+    def test_a_leftover_on_the_scratch_slot_stops_the_job_until_cleared(self):
+        # Finding A: a patch g3xn did not put on the scratch slot (Cameron saved UTB v2 there by hand).
+        self.vp.slots[150] = Patch.blank("UTB v2").encode()
+        self.lm.set_rig(cable="aux")
+        done = self.finish(self.lm.probe())
+        self.assertEqual(done["error"], SCRATCH_TAKEN)
+        self.assertIn(SCRATCH_TAKEN, [c["text"] for c in self.rig()["checks"]])
+        cleared = self.lm.clear_scratch()
+        self.assertEqual(cleared["cleared"], 150)
+        self.assertEqual(Patch.load(cleared["kept"]).name, "UTB v2")          # write_patch kept the old patch
+        self.assertTrue(cleared["kept"].startswith(self.vp.backup_root))      # the virtual pedal's own folder
+        self.assertEqual(Patch.decode(self.vp.slots[150]).name, "Empty")
+        state = self.lm.state()
+        self.assertIsNone(state["last"])                                      # the error goes with the leftover
+        self.assertNotIn(SCRATCH_TAKEN, [c["text"] for c in state["rig"]["checks"]])
+        self.assertEqual(self.worker.names[150], "Empty")
+        self.assertTrue(self.result(self.lm.probe())["passed"])
+
+    def test_clear_the_scratch_slot_while_the_pedal_sits_on_it(self):
+        self.vp.slots[150] = Patch.blank("UTB v2").encode()
+        self.worker.submit("to 150", lambda pedal: pedal.select(150)).result(10)
+        cleared = self.lm.clear_scratch()
+        self.assertEqual(Patch.load(cleared["kept"]).name, "UTB v2")
+        self.assertEqual(Patch.decode(self.vp.slots[150]).name, "Empty")
+        self.assertEqual(self.worker.submit("where", lambda pedal: pedal.current()).result(10), 150)
+
+    def test_clear_the_scratch_slot_is_refused_while_busy_or_locked(self):
+        self.speed = 1                                            # the tone plays in real time: 2 s
+        job = self.lm.tone()
+        self.wait_doing("playing the test tone")
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.clear_scratch()
+        self.assertEqual(str(ctx.exception), "level match is busy (tone): wait, or stop it first")
+        self.lm.stop(keep=False)
+        self.finish(job)
+
+        def locked(slot):
+            raise PedalError("slot %d holds UTB (Ghost) in HALOWEEN, which is locked for the show" % slot)
+        self.vp.slots[150] = Patch.blank("UTB v2").encode()
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.clear_scratch(check=locked)
+        self.assertTrue(str(ctx.exception).startswith("slot 150 holds UTB"))
+        self.assertEqual(Patch.decode(self.vp.slots[150]).name, "UTB v2")     # nothing written
+        self.assertIsNone(self.lm.busy())
+
     def test_tone_says_the_loop_works(self):
         # Rig event E: a check of the loop that needs no cable, no probe and no queue.
         before = copy.deepcopy(self.rig())

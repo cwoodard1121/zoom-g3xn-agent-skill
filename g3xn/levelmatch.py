@@ -38,7 +38,7 @@ from . import audio, models, service
 from . import protocol as P
 from .backups import FILE as BACKUP_FILE, STAMP
 from .patch import MAX_VOLUME, Patch
-from .pedal import PedalError, same_sound
+from .pedal import PedalError, ScratchTaken, same_sound
 
 SETUPS = ("swap", "split")
 CABLES = ("guitar", "aux")
@@ -103,6 +103,7 @@ COLOURS = ((90, 200, 240), (240, 140, 60), (200, 110, 230), (110, 220, 140), (24
 DI_COLOUR, REF_COLOUR = (160, 160, 160), (240, 200, 60)
 
 BUSY = "level match is busy (%s): wait, or stop it first"
+SCRATCH_TAKEN = "scratch slot %d holds %r: press Clear the scratch slot (a copy is kept) or pick another scratch slot"
 NO_QUEUE = "build the queue first: pick the backup and the gig"
 SAY_CABLE = "say which cable is in first: Guitar in or Aux in"
 GUITAR_IS_IN = "the guitar is plugged in: put the aux cable in the pedal input, then press Aux in"
@@ -175,7 +176,7 @@ class LevelMatch:
         self._lock = threading.RLock()
         self._cable = None              # never kept: the cable can move while the app is closed
         self._job = self._last = None   # the job running now (LmJob), and how the last one ended (LmDone)
-        self._saving = False            # a save is writing to the pedal: no job may start until it ends
+        self._saving = None             # "save" or "clear" while one writes to the pedal: no job starts until it ends
         self._step = None               # the plan step the running job works on
         self._jobs = 0                  # job ids handed out so far
         self._thread = None
@@ -235,7 +236,7 @@ class LevelMatch:
     def busy(self):
         """The kind of the job running now, or None."""
         with self._lock:
-            return self._job["kind"] if self._job else "save" if self._saving else None
+            return self._job["kind"] if self._job else self._saving
 
     def wave(self, pid, version=None, listen=None, columns=1000):
         """LmWave: with version, the DI excerpt that version's measure played and its take, lined up. With
@@ -578,13 +579,13 @@ class LevelMatch:
             if check:
                 check(slot)
             patch = self._version_patch(pid, n)
-            self._saving = True         # held from the busy check to the end of the write: no job slips in between
+            self._saving = "save"       # held from the busy check to the end of the write: no job slips in between
         try:
             written = self._pedal("saving %s v%d to slot %d" % (pid, n, slot),
                                   lambda pedal: _write_and_select(pedal, patch, slot, replace), touches=[slot])
         finally:
             with self._lock:
-                self._saving = False
+                self._saving = None
         with self._lock:
             moved = [o for o in self.session["queue"] if o is not p and o["saved_slot"] == slot]
             for other in moved:
@@ -592,6 +593,46 @@ class LevelMatch:
             p.update(saved_slot=slot, saved_version=n)
             self._changed(pid, *(o["id"] for o in moved))
             reply = {"saved": written["written"], "slot": slot, "patch": self.patch(pid)}
+        if "kept" in written:
+            reply["kept"] = written["kept"]
+        return reply
+
+    def clear_scratch(self, check=None):
+        """Write an Empty patch over the scratch slot, with replace: write_patch keeps the old patch in
+        <backups>/replaced/. It is the way out when a job finds a patch g3xn did not put there. Refused while
+        a job runs. check(slot) runs before the write: the daemon refuses a slot that a gig locked for the
+        show holds. The pedal stays where it was. When it sits on the scratch slot, it hops off for the
+        write and back after."""
+        with self._lock:
+            self._not_busy()
+            slot = self.model.scratch
+            if check:
+                check(slot)
+            self._saving = "clear"
+        model = self.model
+
+        def clear(pedal):
+            here = pedal.current()
+            if here == slot:
+                pedal.select(slot - 1)
+            try:
+                return service.write_patch(pedal, Patch.blank("Empty", model), slot, replace=True)
+            finally:
+                if here == slot:
+                    pedal.select(slot)
+        try:
+            written = self._pedal("clearing the scratch slot %d" % slot, clear, touches=[slot])
+        finally:
+            with self._lock:
+                self._saving = None
+        with self._lock:
+            taken = "scratch slot %d holds " % slot
+            if self._last and (self._last["error"] or "").startswith(taken):
+                self._last = None
+            rig = self.session["rig"]
+            rig["checks"] = [c for c in rig["checks"] if not c["text"].startswith(taken)]
+            self._changed(None)
+        reply = {"cleared": slot}
         if "kept" in written:
             reply["kept"] = written["kept"]
         return reply
@@ -1129,7 +1170,7 @@ class LevelMatch:
         with self._lock:
             if self._job or self._saving:
                 loop.close()
-                raise PedalError(BUSY % (self._job["kind"] if self._job else "save"))
+                raise PedalError(BUSY % (self._job["kind"] if self._job else self._saving))
             self._jobs += 1
             job = {"id": self._jobs, "kind": kind, "patch": pid, "doing": "starting", "progress": None,
                    "started_at": time.time()}
@@ -1185,7 +1226,7 @@ class LevelMatch:
 
     def _not_busy(self):
         if self._job or self._saving:
-            raise PedalError(BUSY % (self._job["kind"] if self._job else "save"))
+            raise PedalError(BUSY % (self._job["kind"] if self._job else self._saving))
 
     def _cable_is(self, want):
         """The swap rig's cable is `want`. The split rig has no cable to move."""
@@ -1612,6 +1653,8 @@ class LevelMatch:
         except concurrent.futures.TimeoutError:
             future.cancel()
             raise PedalError("the pedal did not finish %s within %g s" % (label, PEDAL_SECONDS)) from None
+        except ScratchTaken as err:                   # a leftover patch: say the screen's way out, not the CLI's
+            raise PedalError(SCRATCH_TAKEN % (err.slot, err.name)) from None
 
     def _stamp(self):
         """The time now, always later than the last stamp, so a decision never shares `now` with a read."""

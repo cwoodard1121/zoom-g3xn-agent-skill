@@ -312,7 +312,7 @@ Save checks in this order: busy, then the approved version. It answers 409 busy 
 6. Lifespan's `finally` calls `levelmatch.close()`. It stops a job, closes the stream and removes the watcher.
 7. `POST /api/mode` refuses a pedal switch while a job runs.
 8. A version that changes the scratch slot calls `heard(view, reason)`. That emits `live` and records the time machine with source "levelmatch". It runs on the event loop through `hub.loop.call_soon_threadsafe`, so live and history events leave from the event loop in order.
-9. The jobs are probe, Hi-Z gain, test tone, calibrate, record, measure and listen. While one runs, every other route that changes what the pedal plays answers 409 `"level match is busy (%s): wait, or stop it first"`. The routes: `/api/audition`, `/api/tweak`, `/api/play`, `/api/morph`, `/api/history/{id}/play`, `/api/undo`, `/api/redo`, `/api/patches/{n}/select`, `/api/patches/{n}/save`, `PUT /api/patches/{n}`, `/api/gigs/load`, `/api/setlists/{id}/load`, `/api/setlists/{id}/restore`, `/api/backups/restore`, `/api/backup`, `/api/stomp`, `/api/release`, `/api/tuner`. Level match's own save is refused the same way. While that save writes, no job starts: `busy()` reads "save", and a job answers `"level match is busy (save): wait, or stop it first"`. A MIDI footswitch bound to a pedal action does nothing during a job, and the app gets a `footswitch` event with that busy text as its `error`. A footswitch bound to talk still works.
+9. The jobs are probe, Hi-Z gain, test tone, calibrate, record, measure and listen. While one runs, every other route that changes what the pedal plays answers 409 `"level match is busy (%s): wait, or stop it first"`. The routes: `/api/audition`, `/api/tweak`, `/api/play`, `/api/morph`, `/api/history/{id}/play`, `/api/undo`, `/api/redo`, `/api/patches/{n}/select`, `/api/patches/{n}/save`, `PUT /api/patches/{n}`, `/api/gigs/load`, `/api/setlists/{id}/load`, `/api/setlists/{id}/restore`, `/api/backups/restore`, `/api/backup`, `/api/stomp`, `/api/release`, `/api/tuner`. Level match's own save is refused the same way. While that save writes, no job starts: `busy()` reads "save", and a job answers `"level match is busy (save): wait, or stop it first"`. Clear the scratch slot works the same way, and `busy()` reads "clear" while it writes. A MIDI footswitch bound to a pedal action does nothing during a job, and the app gets a `footswitch` event with that busy text as its `error`. A footswitch bound to talk still works.
 10. One `threading.RLock` guards the session. Every read for a reply, every change and every `_save()` holds it. Audio playback and pedal waits never hold it.
 
 ### The Levels screen
@@ -322,7 +322,7 @@ The rail gets a link "Levels" (one word, so the 136 px rail does not wrap). The 
 1. Top: the rig bar on a black panel.
    1. A setup switch: "One cable" (swap) and "Two channels" (split), as a segmented switch.
    2. On the swap rig: two cable buttons, Guitar in and Aux in, as a segmented switch. On the split rig they are replaced by the line "Guitar → Hi-Z channel · aux → pedal". Next to it go a "Hi-Z gain" button and a glass readout of `hiz_gain_db`. The button has the hint "One time: plug the aux into the Hi-Z channel, press Hi-Z gain, then put the aux back in the pedal and press Probe".
-   3. The output and input device pickers. Glass readouts for playback gain, recorder offset, delay and Empty baseline. Probe, Test tone and Calibrate buttons. While `last` holds a test tone's result, its verdict shows under the buttons. While `last` holds a probe's result, a readout shows it: `marker_db` on the swap rig, `mute_db` on the split rig. After another job or a restart the readout is blank, and `rig.checks` still shows the probe's checks. Calibrate is disabled while `clips` holds no clip of the rig's setup. Its title then shows the 409 text. A Gain/Offset solve picker sits next to Calibrate on both rigs. Offset is disabled until the playback gain is solved on the rig. On the split rig the picker has the hint "Hi-Z gain, or record a take and calibrate with Gain: both set the playback level".
+   3. The output and input device pickers. Glass readouts for playback gain, recorder offset, delay and Empty baseline. Probe, Test tone and Calibrate buttons. While `last` holds a test tone's result, its verdict shows under the buttons. While `last.error` is the scratch slot error, that error shows with a "Clear the scratch slot" button, and only then. While `last` holds a probe's result, a readout shows it: `marker_db` on the swap rig, `mute_db` on the split rig. After another job or a restart the readout is blank, and `rig.checks` still shows the probe's checks. Calibrate is disabled while `clips` holds no clip of the rig's setup. Its title then shows the 409 text. A Gain/Offset solve picker sits next to Calibrate on both rigs. Offset is disabled until the playback gain is solved on the rig. On the split rig the picker has the hint "Hi-Z gain, or record a take and calibrate with Gain: both set the playback level".
    4. The check results: probe, calibrate and Hi-Z gain apart. The running job with a progress bar and Stop. A live level meter while a recording runs.
    5. A reminder line: "Do Not Disturb on, BenQ volume 100 %, monitor dial untouched." On the split rig a second line: "Leave both channels' gain, fader and monitor send where they are. Nothing can see the Hi-Z channel's own gain knob." And a third: "Guitar volume at 0 while the pedal plays."
 2. Left column: the queue. Each patch shows its song, its patch name, its status and its slot through `num()`.
@@ -720,6 +720,7 @@ Every route is in `create_app`, before the static mount, tag `levelmatch`. Bodie
 | `POST /api/levelmatch/patches/{id}/notes` | `{text: string, kind?: LmNoteKind, version?: number \| null}` | `LmNote` |
 | `POST /api/levelmatch/patches/{id}/decision` | `{decision: LmDecisionKind, version?: number \| null, text?: string}` | `LmPatch` |
 | `POST /api/levelmatch/patches/{id}/save` | `{slot?: number, replace?: boolean}` | `{saved: string, slot: number, kept?: string, patch: LmPatch}` |
+| `POST /api/levelmatch/scratch/clear` | `{}` | `{cleared: number, kept?: string}` |
 | `GET /api/levelmatch/job` | none | `{job: LmJob \| null, last: LmDone \| null}` |
 | `POST /api/levelmatch/job/stop` | `{keep?: boolean}` | `{job: LmJob \| null}` |
 | `GET /api/levelmatch/patches/{id}/wave?version=&listen=&columns=1000` | none | `LmWave` |
@@ -746,6 +747,7 @@ Route rules:
 15. `POST /calibrate`: `clip` defaults to the newest clip of the rig's setup. Without `clip` and with no such clip, it answers 409 `"record a DI on the %s rig first: calibrate plays one"`, on both rigs. A clip from the other rig answers 409 `"%s was recorded on the %s rig: record it again, or switch the rig back"`. On the swap rig `solve` defaults to `gain` while `calibrated_at` is null, and to `offset` once it is set. An offset solve while `calibrated_at` is null answers 400 `"calibrate with solve gain first: the playback gain is not solved on this rig"`. On the split rig `solve` defaults to `gain` while `hiz_at` and `gain_at` are null, and to `offset` once either is set. An offset solve before then answers 409 `"set the playback level first: measure the Hi-Z gain, or calibrate with solve gain"`. A `solve` other than gain or offset answers 400 `"solve is gain or offset"`.
 16. `POST /hiz`: the split rig only. On the swap rig it answers 409 `"the Hi-Z gain is for the split rig: switch the rig to two channels"`. It needs no queue, no probe and no clip. It never checks the cable, because the split rig has none to move.
 17. `POST /tone`: both rigs. It needs no queue, no probe, no clip and no cable state. It refuses only while level match cannot run or a job runs. It changes nothing in the rig.
+18. `POST /scratch/clear` is a short pedal job, not an `LmJob`, as save is. It writes an Empty patch over the scratch slot with replace, so `write_patch` keeps the old patch in `<backups>/replaced/` (`kept`). When the pedal sits on the scratch slot, it hops to the slot below for the write and back after. The route answers 409 busy while a job runs, and 409 with the `refuse_if_locked` text while a locked gig holds the scratch slot. A clear drops `last` when its error is the scratch slot error, and drops `rig.checks` with that text.
 
 ### Errors
 
@@ -804,7 +806,7 @@ Every error the routes raise answers `{"error": "..."}`. A body of the wrong sha
 | 503 | pedal not connected | the existing `NotConnected` text |
 | 400 | pedal switch mid-job (`POST /api/mode`) | `level match is busy (%s): stop it before switching pedals` |
 
-Job errors in `done.error`: `stopped`, `nothing came back from the pedal: check the aux cable, the pedal's output and the monitor dial`, `nothing came back through the Hi-Z channel: plug the aux into the Hi-Z channel, not the pedal`, `no sound for 900 s: nothing was recorded`, and device or stream failures in plain words.
+Job errors in `done.error`: `stopped`, `scratch slot %d holds %r: press Clear the scratch slot (a copy is kept) or pick another scratch slot`, `nothing came back from the pedal: check the aux cable, the pedal's output and the monitor dial`, `nothing came back through the Hi-Z channel: plug the aux into the Hi-Z channel, not the pedal`, `no sound for 900 s: nothing was recorded`, and device or stream failures in plain words.
 
 The split rig adds these texts to results. They are not route errors.
 
@@ -900,7 +902,11 @@ class LevelMatch(folder, model, submit, emit, watch=None, unwatch=None, sound=No
   probe(), hiz(), tone(), calibrate(clip=None, start_s=5.0, seconds=15.0, solve=None), record(clip, song="", pid=None,
   replace=False, min_seconds=20, quiet_seconds=10, max_seconds=240), measure(pid, version=None, from_version=None,
   changes=None, volume=None, tone=None, why="", start_s=None, seconds=None, source="app"),
-  listen(pid, version=None, seconds=60, quiet_seconds=5), job(), stop(keep=True), busy(), close()
+  listen(pid, version=None, seconds=60, quiet_seconds=5), clear_scratch(check=None), job(), stop(keep=True), busy(),
+  close()
+
+# g3xn/pedal.py
+class ScratchTaken(PedalError)                       # slot, name; the CLI's text. Level match jobs say SCRATCH_TAKEN
 
 # g3xn/daemon.py
 PedalWorker.watch(fn), PedalWorker.unwatch(fn)       # fn(pedal, events) on every idle pass
@@ -930,7 +936,7 @@ write_patch(pedal, patch, slot, replace=False)       # write_tone uses it
 6. A version adds or removes an effect that a stomp names: the measure refuses with the `effect_in` text before playing.
 7. Two clients press Measure at once: the second gets 409 busy.
 8. The app switches pedals mid-job: refused. Closing the app mid-job: the job stops and nothing half-written is kept.
-9. The scratch slot holds a patch g3xn did not put there: the push fails with the existing `_claim_scratch` text. A patch g3xn put there stays g3xn's. The state file keeps the name g3xn last wrote, the name it last gave by live edit, and the name of a write that failed half way. With autosave off, a live rename leaves the slot on the written name, and that name still counts as g3xn's.
+9. The scratch slot holds a patch g3xn did not put there: the job fails with `"scratch slot %d holds %r: press Clear the scratch slot (a copy is kept) or pick another scratch slot"`. The CLI and the other tools keep the existing `_claim_scratch` text. Next to that error the rig bar shows a "Clear the scratch slot" button (`POST /scratch/clear`, Route rule 18). A patch g3xn put there stays g3xn's. The state file keeps the name g3xn last wrote, the name it last gave by live edit, and the name of a write that failed half way. With autosave off, a live rename leaves the slot on the written name, and that name still counts as g3xn's.
 10. Cameron approves patches out of set order: save without a slot answers 409 until every earlier queue patch is saved or removed. He can send a slot to save out of order. The screen shows the slot before Save.
 11. A gig locked for the show covers the target slot: save refuses with the lock text.
 12. Under `--sim`, `SimLoop` reads the virtual pedal's edit buffer. Patch volume sets the gain, and patch volume 0 is silent. An enabled compressor squashes 2:1 above -30 dBFS. Recording plays a synthetic strum. It is for screens and tests, not for numbers.

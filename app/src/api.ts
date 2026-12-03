@@ -731,6 +731,8 @@ export const api = {
     call<LmPatch>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/decision`, req),
   lmSave: (id: string, req: { slot?: number; replace?: boolean } = {}) =>
     call<LmSaved>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/save`, req),
+  /** Write an Empty patch over the scratch slot after a job found a leftover there. The old patch is kept in a file. */
+  lmClearScratch: () => call<{ cleared: number; kept?: string }>("POST", "/api/levelmatch/scratch/clear", {}),
   lmJob: () => call<LmJobState>("GET", "/api/levelmatch/job"),
   /** End the running job. `keep`: a recording ends and is kept; any other job ends with "stopped". */
   lmStop: (keep = true) => call<{ job: LmJob | null }>("POST", "/api/levelmatch/job/stop", { keep }),

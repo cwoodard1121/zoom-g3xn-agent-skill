@@ -1554,6 +1554,12 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
         return await asyncio.to_thread(levelmatch.save, pid, req.slot, req.replace,
                                        lambda slot: refuse_if_locked([slot]))
 
+    @app.post("/api/levelmatch/scratch/clear", tags=["levelmatch"])
+    async def lm_clear_scratch():
+        """Write an Empty patch over the scratch slot when a job found a patch g3xn did not put there. The old
+        patch is kept in a file. Refused while a job runs, or while a locked gig holds the slot."""
+        return await asyncio.to_thread(levelmatch.clear_scratch, lambda slot: refuse_if_locked([slot]))
+
     @app.get("/api/levelmatch/job", tags=["levelmatch"])
     async def lm_job():
         """The level match job running now, and how the last one ended (its result or error)."""
