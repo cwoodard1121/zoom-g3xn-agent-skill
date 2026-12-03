@@ -1,0 +1,22 @@
+// Level match: every song as loud as the UTB strum, one patch at a time.
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import type { LevelMatch as LmState } from "../api";
+import { usePedal } from "../pedal";
+
+export function LevelMatch() {
+  const { linked, levelmatch } = usePedal();
+  const [lm, setLm] = useState<LmState | null>(null);
+
+  useEffect(() => {
+    if (!linked) return;
+    api.levelMatch().then(setLm, () => setLm(null));
+  }, [linked, levelmatch.rev]);
+
+  return (
+    <section aria-labelledby="levels-title">
+      <h1 id="levels-title" className="view-title">Level match</h1>
+      {lm && !lm.available && <p className="empty vfd">{lm.problem}</p>}
+    </section>
+  );
+}
