@@ -139,10 +139,21 @@ The sources agree on a compressed clean Strat into a bright Marshall. They menti
 5. Cameron called the monitor dial both "5" and "10" during the session. Trust the Empty patch reading, not the number on the dial.
 6. The squash method reads 1.03 on a patch that does nothing. Compare slopes against the Empty patch reading.
 
+## The enhance loop on UTB (done, approved)
+
+Each version played the whole 81.7 s take at dial 5, +1.5 dB playback, through scratch slot 150. The chorus came on at 61.7 s by a live stomp (`measure.py ... 0 0 "61.7=AnalogCho:on"`), landing at 61.72 s. Cameron listened through his speakers and answered in chat. Readings are raw at dial 5 (add 3.27 dB to compare with the DI). Squash slopes read against 1.03 for the Empty patch.
+
+1. v2: UTB with the chorus on for the last 20 s only. Cameron: "chorus only for last 20 secs". Level +10.30 dB, loudness +12.15 LU, peak -0.19 dBFS, slope 0.985.
+2. v3: Comp Sense 2 to 3, MS 1959 Bass 7 to 15. Cameron asked for "the tiniest bit more compression" on the pick attack and "a bit more warmth/body" while keeping it bright. Level +10.87 dB, loudness +12.64 LU, peak -0.14 dBFS, slope 0.937.
+3. v4: Comp ATTCK FAST to SLOW. Cameron asked to "bring the pick attack back". He also asked for a touch more reverb, then took it back ("dont touch the reverb"). Level +12.71 dB, loudness +14.40 LU, peak -0.11 dBFS, slope 0.902. Cameron: "chorus is incredible holy shit this is perfect".
+4. Saved v4 to slot 1 as "utb" with the chorus stored off. The replaced patch is in ~/g3xn-backups/replaced/2026-12-02_202111_001_utb.zptc. The takes of each version are in ~/.g3xn/levelmatch/takes/150-v2, 150-v3 and 150-v4.
+
+Approved UTB knobs: Comp Sense 3, ATTCK SLOW (0), Tone 3, VOL 63. MS 1959 Bass 15, MID 68, Treble 45, PRSNC 13, Input1 10, Input2 9, VOL 95. MS4x12 unchanged. AnalogCho off (stomp on for the ending). Room unchanged (Mix 35). OutputBST unchanged (Boost 49). Patch volume 109.
+
+What the loop taught us. Change one or two knobs per round, and say each change in the pedal's own words. Keep the level the same between versions while Cameron judges tone, because louder sounds better. Note that v4 came out 1.8 dB louder than v3 from the slow attack alone. Play the whole take, with the stomps where they belong. Cameron judges the stomped section last ("ill wait for chorus part tho to judge").
+
 ## Open steps
 
-1. Build the improved UTB on scratch slot 150. Turn the chorus on. Fix the gain staging: OutputBST boost down, compressor at unity, patch volume set by the level match. Keep the tone.
-2. Measure it with the whole clip at dial 5. Compare waveform, EQ, squash and loudness with the original UTB.
-3. Cameron plays it live and approves or denies in the chat.
-4. Record a short strum through UTB. That strum sets the reference loudness for the set.
-5. Move to the next patch: record its song's DI, then remove or enhance.
+1. Record a short strum through UTB. That strum sets the reference loudness for the set.
+2. Gain staging for the whole set: decide the reference level so the hottest patch has room (the recording side peaks at -0.11 dBFS on UTB at dial 5 today).
+3. Move to the next patch: record its song's DI with a dummy stomp marking where effects switch, then remove or enhance.
