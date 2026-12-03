@@ -98,7 +98,7 @@ g3xn.exe --guitar  start on the G3Xn
 g3xn.exe --sim     try it with no pedal plugged in
 ```
 
-Level match and the notifications are in the releases after 0.3.1. The 0.3.1 zip has neither. Push to talk is not in the zip. For push to talk, run the app from source with the `voice` extra.
+Level match, the notifications and the Console look are in 0.4.0 and later. The 0.3.1 zip has none of them. Push to talk is not in the zip. For push to talk, run the app from source with the `voice` extra.
 
 ### Run it from source
 
