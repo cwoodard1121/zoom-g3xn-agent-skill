@@ -208,6 +208,11 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
           Calibrate
         </button>
       </div>
+      {(auxWhy || calibrateWhy) && (
+        <p className="lm-hint">
+          {auxWhy ? `Probe and Calibrate: ${auxWhy}.` : `Calibrate: ${calibrateWhy}.`}
+        </p>
+      )}
       {!split && <p className="lm-hint">After the monitor dial moves, calibrate with Offset before you record another DI.</p>}
 
       <div className="lm-checks">
