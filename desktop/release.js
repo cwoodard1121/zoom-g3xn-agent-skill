@@ -3,7 +3,7 @@
 //
 //     npm run release            out/release/g3xn-<version>-windows-x64.zip
 //
-// Needs, once: the repo's .venv with the app and mcp extras, PyInstaller in it
+// Needs, once: the repo's .venv with the app, mcp and levelmatch extras, PyInstaller in it
 // (uv pip install --python .venv/Scripts/python.exe pyinstaller), and the app built (it is built here).
 const { packager } = require("@electron/packager");
 const { execFileSync } = require("node:child_process");
@@ -38,9 +38,13 @@ async function main() {
     // not all of mcp: mcp.cli exits when typer is missing
     "--collect-submodules", "mcp.server", "--collect-submodules", "mcp.shared", "--collect-submodules", "mcp.client",
     "--collect-submodules", "g3xn",
-    // push to talk (speech to text) is left out of the release: it is big, and the desk PC has no mic
-    "--exclude-module", "numpy", "--exclude-module", "faster_whisper", "--exclude-module", "ctranslate2",
-    "--exclude-module", "sounddevice", "--exclude-module", "onnxruntime", "--exclude-module", "av",
+    // level match imports numpy and sounddevice inside functions, so PyInstaller cannot see them.
+    // _sounddevice_data holds the PortAudio DLL.
+    "--hidden-import", "numpy", "--hidden-import", "sounddevice", "--collect-data", "_sounddevice_data",
+    // push to talk (speech to text) is left out of the release: faster_whisper is big, and the desk PC
+    // has no mic. numpy and sounddevice stay in for level match.
+    "--exclude-module", "faster_whisper", "--exclude-module", "ctranslate2",
+    "--exclude-module", "onnxruntime", "--exclude-module", "av",
     "--exclude-module", "tokenizers", "--exclude-module", "huggingface_hub", "--exclude-module", "webview",
     "--exclude-module", "tkinter", "--exclude-module", "PyInstaller",
     path.join(__dirname, "daemon_entry.py"),

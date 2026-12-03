@@ -13,7 +13,7 @@ Track A ticks its tasks and its side of the interface checklist here. A task is 
 - [x] A5. The jobs: record, probe, Hi-Z gain, calibrate, measure, listen, save (`tests/test_levelmatch.py` EngineTest, 33 tests)
 - [x] A6. Daemon routes and the event (`tests/test_levelmatch_daemon.py`, 21 tests)
 - [x] A7. MCP tools and the chat (`tests/test_levelmatch_mcp.py`, 9 tests)
-- [ ] A8. Docs, the extra, the release and the whole suite
+- [x] A8. Docs, the extra, the release and the whole suite
 
 ## Interface checklist (Track A's side)
 
@@ -111,3 +111,5 @@ A block is ticked here when its Track A route or tool and its named tests are in
 51. A7, `level_match_job(stop=True)` stops the job and then reads `GET /job`, so it returns `{job, last}` as the spec's table says. With `wait` it waits after the stop. Past `WAIT_SECONDS`, a waiting `level_match_job` returns `{job, last}` with the job still running.
 52. A7, `level_match_setup` with no rig field and no backup returns `GET /api/levelmatch`. A gig goes only with a backup, because the queue needs one.
 53. A7, tests. `ToolsTest` starts a daemon per test with a 30 s synthetic DI at 8 times real time, so the default calibrate excerpt (15 s from 5 s) fits. `use_daemon` also unsets `G3XN_DAEMON`. `test_status_and_setup` also checks `playback_gain_db` and the "no patch" error. `test_listen` records 2 s.
+54. A8, `uv.lock`. The committed lock was older than `pyproject.toml`. It had no `voice` extra, and its project version read 0.1.0. So `uv lock` also adds the voice extra's packages (faster-whisper and what it needs) and the version 0.3.1. Nothing else in the lock changes.
+55. A8, the SKILL.md tools sit in their own "Level match" section with its own table, after "Gigs", because they work only while the app runs.

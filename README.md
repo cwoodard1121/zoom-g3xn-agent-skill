@@ -113,6 +113,18 @@ npm run release                                   # the release zip (needs PyIns
 
 Behind the window is `g3xn-daemon`, one process that holds the pedal so the app, Claude and the command line can share it. While it runs, the Claude plugin's tool calls go through it, so you watch Claude's changes happen in the app. The bar at the top always says what the pedal is doing; **Let go of the pedal** frees it for ToneLib. The daemon's API is documented at `http://127.0.0.1:8370/docs`. What's next is in [`docs/APP_PLAN.md`](docs/APP_PLAN.md).
 
+## Level match (optional)
+
+The **Levels** screen makes each patch as loud as your reference patch, UTB. It also checks each patch's tone against your dry guitar. You record a DI (your dry playing) once per song. The app plays that DI through each version of the patch and records what comes back. It measures the loudness, peak, squash and EQ. Claude proposes one or two knob changes per version. You approve a version, and the app saves it to a slot. The walk-through takes UTB first, then your gig's songs in set order, then your other patches.
+
+The setup switch on the screen picks the rig. **One cable** is the swap rig. The BenQ output plays through the aux cable into the pedal input. The pedal comes back in through the Rocksmith adapter. To record a DI, the guitar takes the aux's place in the pedal input. Press **Guitar in** or **Aux in** each time you move the cable. After the monitor dial moves, calibrate again with solve offset. **Two channels** is the split rig. The guitar sits in a Hi-Z mixer channel, and the aux goes into the pedal input. Both channels feed the monitor out, so nothing moves. The split rig needs the Hi-Z gain once: press **Hi-Z gain** with the aux in the Hi-Z channel. Guitar volume at 0 while the pedal plays. That covers Probe, Calibrate and Measure.
+
+Record every DI with the guitar volume at 9. The session lives in `~/.g3xn/levelmatch`: the DIs, the takes, every version and the plots. The Windows release zip carries level match already. From source, install it with:
+
+```bash
+pip install "g3xn[levelmatch]"
+```
+
 ## Install (library + CLI)
 
 ```bash
