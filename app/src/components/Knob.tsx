@@ -1,10 +1,8 @@
-// A knurled pedal knob. Drag up/down (Shift = fine), scroll, or use the arrow keys;
-// double-click puts it back to the effect's default.
+// A pedal knob, drawn as a flat slider with its value. Drag left or right (Shift = fine),
+// use the arrow keys, or scroll while it has focus. Double-click puts it back to the effect's default.
+// A tap does not jump: the value moves only as far as you drag, so a touch never sends a big change.
 import { useRef } from "react";
-import type { KeyboardEvent, PointerEvent, WheelEvent } from "react";
-
-const SWEEP = 270; // degrees from 0 to max, like a real pot
-const DRAG_PX = 180; // pixels of drag for the full range
+import type { KeyboardEvent, PointerEvent, ReactNode, WheelEvent } from "react";
 
 interface Props {
   label: string;
@@ -16,10 +14,11 @@ interface Props {
   disabled?: boolean;
   onChange: (value: number) => void;
   onGrab?: (held: boolean) => void; // pointer pressed / released
+  suffix?: ReactNode; // shown after the value, such as "/ 120"
 }
 
-export function Knob({ label, value, max, text, defaultValue, hint, disabled, onChange, onGrab }: Props) {
-  const drag = useRef<{ y: number; start: number } | null>(null);
+export function Knob({ label, value, max, text, defaultValue, hint, disabled, onChange, onGrab, suffix }: Props) {
+  const drag = useRef<{ x: number; start: number; width: number } | null>(null);
   const clamp = (v: number) => Math.max(0, Math.min(max, Math.round(v)));
   const set = (v: number) => {
     const next = clamp(v);
@@ -29,20 +28,22 @@ export function Knob({ label, value, max, text, defaultValue, hint, disabled, on
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (disabled) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { y: e.clientY, start: value };
+    e.currentTarget.focus();
+    drag.current = { x: e.clientX, start: value, width: Math.max(e.currentTarget.clientWidth, 60) };
     onGrab?.(true);
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
-    const scale = (e.shiftKey ? 0.2 : 1) * Math.max(max, 1) / DRAG_PX;
-    set(drag.current.start + (drag.current.y - e.clientY) * scale);
+    const scale = (e.shiftKey ? 0.2 : 1) * Math.max(max, 1) / drag.current.width;
+    set(drag.current.start + (e.clientX - drag.current.x) * scale);
   };
   const onPointerUp = () => {
     if (drag.current) onGrab?.(false);
     drag.current = null;
   };
+  // Only while focused: a page full of sliders would change under a scrolling mouse.
   const onWheel = (e: WheelEvent<HTMLDivElement>) => {
-    if (disabled) return;
+    if (disabled || document.activeElement !== e.currentTarget) return;
     set(value + (e.deltaY < 0 ? 1 : -1) * Math.max(1, Math.round(max / 100)));
   };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -58,12 +59,12 @@ export function Knob({ label, value, max, text, defaultValue, hint, disabled, on
     }
   };
 
-  const angle = -SWEEP / 2 + (max ? value / max : 0) * SWEEP;
-  const ticks = 11;
+  const part = max ? Math.max(0, Math.min(1, value / max)) * 100 : 0;
   return (
-    <div className="knob" title={hint}>
+    <div className={`tn-knob${disabled ? " is-disabled" : ""}`} title={hint}>
+      <span className="tn-knob-label" aria-hidden="true">{label}</span>
       <div
-        className="knob-dial"
+        className="tn-knob-track"
         role="slider"
         tabIndex={disabled ? -1 : 0}
         aria-label={label}
@@ -80,29 +81,15 @@ export function Knob({ label, value, max, text, defaultValue, hint, disabled, on
         onKeyDown={onKeyDown}
         onDoubleClick={() => defaultValue !== undefined && !disabled && set(defaultValue)}
       >
-        <svg viewBox="-32 -32 64 64" aria-hidden="true">
-          {Array.from({ length: ticks }, (_, i) => {
-            const a = ((-SWEEP / 2 + (i / (ticks - 1)) * SWEEP - 90) * Math.PI) / 180;
-            const lit = max && i / (ticks - 1) <= value / max + 1e-9;
-            return (
-              <line
-                key={i}
-                className={lit ? "tick lit" : "tick"}
-                x1={Math.cos(a) * 26}
-                y1={Math.sin(a) * 26}
-                x2={Math.cos(a) * 30}
-                y2={Math.sin(a) * 30}
-              />
-            );
-          })}
-          <circle className="knob-skirt" r="21" />
-          <circle className="knob-knurl" r="18.5" />
-          <circle className="knob-cap" r="14" />
-          <line className="knob-pointer" x1="0" y1="-6" x2="0" y2="-19" transform={`rotate(${angle})`} />
-        </svg>
+        <span className="tn-knob-rail" aria-hidden="true">
+          <span className="tn-knob-fill" style={{ width: `${part}%` }} />
+        </span>
+        <span className="tn-knob-thumb" aria-hidden="true" style={{ left: `${part}%` }} />
       </div>
-      <div className="knob-lcd">{text}</div>
-      <div className="knob-label">{label}</div>
+      <span className="tn-knob-value" aria-hidden="true">
+        {text}
+        {suffix && <span className="tn-knob-suffix"> {suffix}</span>}
+      </span>
     </div>
   );
 }

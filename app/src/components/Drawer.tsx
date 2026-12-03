@@ -14,7 +14,7 @@ export function Drawer({ title, onClose, children }: { title: string; onClose: (
     <aside className="drawer" aria-label={title}>
       <header className="drawer-head">
         <h2 className="drawer-title">{title}</h2>
-        <button className="drawer-close" onClick={onClose} aria-label={`Close ${title.toLowerCase()}`}><Icon name="close" size={20} /></button>
+        <button type="button" className="drawer-close icon-button bare" onClick={onClose} aria-label={`Close ${title.toLowerCase()}`}><Icon name="close" size={16} /></button>
       </header>
       <div className="drawer-body">{children}</div>
     </aside>

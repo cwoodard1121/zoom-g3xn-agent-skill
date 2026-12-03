@@ -6,6 +6,7 @@ import { Backups } from "../components/Backups";
 import { GuitarField, GuitarTag } from "../components/Guitar";
 import { Icon } from "../components/Icon";
 import { usePedal } from "../pedal";
+import "../styles/tone.css";
 
 export function Library({ onTry }: { onTry: () => void }) {
   const { names, status, act, setCopyOf, guitars, setGuitar, model, num } = usePedal();
@@ -28,31 +29,37 @@ export function Library({ onTry }: { onTry: () => void }) {
 
   if (slots.length === 0) {
     return (
-      <section className="library">
-        <p className="empty">{status?.doing ?? "Your patches show up here once the pedal is connected."}</p>
+      <section className="library page">
+        <div className="empty-state">
+          <p>{status?.doing ?? "Your patches show up here once the pedal is connected."}</p>
+        </div>
       </section>
     );
   }
 
   return (
-    <section className="library" aria-labelledby="library-title">
-      <div className="library-head">
+    <section className="library page" aria-labelledby="library-title">
+      <header className="page-header">
         <div>
-          <h1 id="library-title" className="view-title">Patches</h1>
-          <p className="view-sub">{slots.length - empty} patches · {empty} empty slots</p>
+          <h1 id="library-title" className="page-title">Patches</h1>
+          <p className="page-sub">
+            <span className="num">{slots.length - empty}</span> patches · <span className="num">{empty}</span> empty slots
+          </p>
         </div>
-        <input
-          className="search"
-          type="search"
-          placeholder="Find a patch, slot or guitar"
-          aria-label="Find a patch, slot or guitar"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
-        <button className="button" aria-pressed={backups} onClick={() => { setBackups(!backups); setPicked(null); }}>
-          Backups
-        </button>
-      </div>
+        <div className="page-actions">
+          <input
+            className="search tn-search"
+            type="search"
+            placeholder="Find a patch, slot or guitar"
+            aria-label="Find a patch, slot or guitar"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          <button type="button" className="button" aria-pressed={backups} onClick={() => { setBackups(!backups); setPicked(null); }}>
+            Backups
+          </button>
+        </div>
+      </header>
       <div className="library-body">
         <ol className="banks">
           {banks.map((bank) => (
@@ -60,6 +67,7 @@ export function Library({ onTry }: { onTry: () => void }) {
               {bank.map((n) => (
                 <button
                   key={n}
+                  type="button"
                   className={[
                     "slot",
                     names[n] === "Empty" ? "is-empty" : "",
@@ -72,12 +80,17 @@ export function Library({ onTry }: { onTry: () => void }) {
                   <span className="slot-number">{num(n)}</span>
                   <span className="slot-name">{n === status?.scratch_slot && names[n] === "Empty" ? "scratch" : names[n]}</span>
                   {names[n] !== "Empty" && <GuitarTag name={guitars.slots[n]} />}
-                  {n === status?.current_slot && <span className="led on" aria-label="playing now" />}
+                  {n === status?.current_slot && (
+                    <>
+                      <span className="dot ok tn-now" aria-hidden="true" />
+                      <span className="visually-hidden">playing now</span>
+                    </>
+                  )}
                 </button>
               ))}
             </li>
           ))}
-          {banks.length === 0 && <li className="empty">Nothing matches “{filter}”.</li>}
+          {banks.length === 0 && <li className="tn-nomatch">Nothing matches “{filter}”.</li>}
         </ol>
         {backups && <Backups onClose={() => setBackups(false)} />}
         {picked !== null && (
@@ -131,7 +144,7 @@ function PatchDetail({ slot, name, isCurrent, onSelect, onTry, onClose }: Detail
 
   return (
     <aside className="detail" aria-labelledby="detail-title">
-      <button className="detail-close" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
+      <button type="button" className="detail-close icon-button bare" onClick={onClose} aria-label="Close"><Icon name="close" size={16} /></button>
       <div className="detail-head">
         <span className="detail-slot vfd">{String(num(slot)).padStart(3, "0")}</span>
         <h2 id="detail-title" className="detail-name">{name}</h2>
@@ -154,8 +167,8 @@ function PatchDetail({ slot, name, isCurrent, onSelect, onTry, onClose }: Detail
           <p className="detail-note">Volume {tone.volume} · DSP {Math.round(tone.dsp_percent)}%</p>
           <GuitarField slot={slot} className="detail-guitar" />
           <div className="detail-actions">
-            <button className="button primary" onClick={onTry}>Tweak a copy</button>
-            <button className="button" onClick={onSelect} disabled={isCurrent}>
+            <button type="button" className="button primary" onClick={onTry}>Tweak a copy</button>
+            <button type="button" className="button" onClick={onSelect} disabled={isCurrent}>
               {isCurrent ? "Playing now" : "Switch the pedal to it"}
             </button>
           </div>

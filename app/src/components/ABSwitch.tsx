@@ -41,24 +41,28 @@ export function ABSwitch({ tone }: { tone: Tone }) {
   }, []);
 
   return (
-    <div className="toolbar-group ab" aria-label="A/B compare">
-      {(["A", "B"] as const).map((side) => (
-        <div className="ab-side" key={side}>
+    <div className="tn-ab" role="group" aria-label="A/B compare">
+      <div className="segmented">
+        {(["A", "B"] as const).map((side) => (
           <button
-            className={`ab-key${snaps[side] ? "" : " empty"}`}
+            key={side}
+            type="button"
+            className={`tn-ab-key${snaps[side] ? "" : " empty"}`}
             aria-pressed={matches(side)}
             onClick={() => play(side)}
             title={snaps[side] ? `Play ${side} (key ${side})` : `Save what you hear as ${side}`}
           >
             {side}
           </button>
-          {snaps[side] && !matches(side) && (
-            <button className="ab-set" onClick={() => store(side)} title={`Replace ${side} with what you hear now`}>
-              Set {side}
-            </button>
-          )}
-        </div>
-      ))}
+        ))}
+      </div>
+      {(["A", "B"] as const).map((side) =>
+        snaps[side] && !matches(side) ? (
+          <button key={side} type="button" className="button sm quiet" onClick={() => store(side)} title={`Replace ${side} with what you hear now`}>
+            Set {side}
+          </button>
+        ) : null,
+      )}
     </div>
   );
 }

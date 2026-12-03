@@ -17,6 +17,7 @@ export function HistoryPanel({ onClose }: { onClose: () => void }) {
           {entries.map((e) => (
             <li key={e.id}>
               <button
+                type="button"
                 className={[
                   "history-item",
                   e.index === history.position ? "is-current" : "",

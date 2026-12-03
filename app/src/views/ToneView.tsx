@@ -1,4 +1,4 @@
-// The tone playing now: its chain as a rack of units, top to bottom from input to output,
+// The tone playing now: its chain as cards in signal order, from input to output,
 // that you can tweak, rearrange and add to, live. Tweaks only ever happen on the scratch slot: the first change to a stored
 // patch copies it there, and the stored patch stays as it is until it's saved over.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -9,9 +9,10 @@ import { EffectBrowser } from "../components/EffectBrowser";
 import { HistoryPanel } from "../components/HistoryPanel";
 import { Icon } from "../components/Icon";
 import { Knob } from "../components/Knob";
-import { RackUnit } from "../components/RackUnit";
+import { EFFECT_PANEL_ID, EffectPanel, RackUnit } from "../components/RackUnit";
 import { usePedal } from "../pedal";
 import { SaveDialog } from "./SaveDialog";
+import "../styles/tone.css";
 
 const MAX_VOLUME = 120;
 const NEW_TONE: Tone = { name: "NEW TONE", volume: 100, dsp_percent: 0, chain: [] };
@@ -54,13 +55,6 @@ export function ToneView() {
       return done;
     });
   };
-  const move = (from: number, to: number) => {
-    if (from === to) return;
-    const chain = [...tone.chain];
-    const [fx] = chain.splice(from, 1);
-    chain.splice(to, 0, fx);
-    setChain(chain, `Moved ${fx.effect}`);
-  };
   const pick = (effect: string) => {
     const chain = [...tone.chain];
     const added: ChainEffect = { effect, on: true, knobs: {} };
@@ -76,140 +70,196 @@ export function ToneView() {
   const freedPositions = swapping ? positionsOf(swapping) : 0;
   const freedDsp = swapping ? infos[swapping.effect]?.dsp_percent ?? 0 : 0;
 
+  /** Move an effect, and keep its knobs open when it was the one picked. */
+  const move = (from: number, to: number) => {
+    if (from === to) return;
+    const chain = [...tone.chain];
+    const [fx] = chain.splice(from, 1);
+    chain.splice(to, 0, fx);
+    const order = tone.chain.map((_, j) => j);
+    order.splice(to, 0, ...order.splice(from, 1));
+    setChain(chain, `Moved ${fx.effect}`).then((r) => r && opened !== null && setOpened(order.indexOf(opened)));
+  };
+  const remove = (i: number) => {
+    const fx = tone.chain[i];
+    setChain(tone.chain.filter((_, j) => j !== i), `Removed ${fx.effect}`).then(
+      (r) => r && opened !== null && setOpened(opened === i ? null : opened > i ? opened - 1 : opened),
+    );
+  };
+  const picked = opened !== null ? tone.chain[opened] : undefined;
+  const free = Math.max(0, MAX_POSITIONS - used);
+  const near = (value: number, max: number) => (value > max ? " over" : value / max > 0.9 ? " near" : "");
+
   return (
-    <section className="tone" aria-labelledby="tone-name">
-      <div className="master">
-        <div className="master-glass vfd">
-          <NameField key={`${slot}-${live.name}`} name={tone.name} onCommit={(name) => queue("name", { name })} />
-          <p className="master-state">
+    <section className="tn page" aria-labelledby="tone-name">
+      <section className="card tn-patch" aria-label="Patch">
+        <div className="tn-patch-name">
+          <label htmlFor="tone-name" className="label">Patch name</label>
+          <div className="tn-row">
+            <NameField key={`${slot}-${live.name}`} name={tone.name} onCommit={(name) => queue("name", { name })} />
+            {onScratch ? (
+              <span className="pill accent"><span className="dot accent" aria-hidden="true" />Trying out</span>
+            ) : (
+              <span className="pill"><span className="dot ok" aria-hidden="true" />As stored</span>
+            )}
+          </div>
+          <p className="mini tn-state">
             {!onScratch
               ? `Slot ${num(slot)} · as stored`
               : copyOf
                 ? `Copy of ${copyOf.name} on slot ${num(slot)} · slot ${num(copyOf.slot)} is untouched`
                 : `Trying out · slot ${num(slot)}`}
           </p>
-          {/* The meters only show when the pedal is nearly full: the effect list says what won't fit. */}
-          {(tone.dsp_percent >= 90 || used >= MAX_POSITIONS) && (
-            <div className="tone-meters">
-              <Meter label="DSP" value={tone.dsp_percent} max={100} text={`${Math.round(tone.dsp_percent)}%`} />
-              <Meter label={byEffect ? "Effects" : "Positions"} value={used} max={MAX_POSITIONS} text={`${used} of ${MAX_POSITIONS}`} />
-            </div>
-          )}
         </div>
-        <div className="master-knobs">
+        <div className="tn-vsep" aria-hidden="true" />
+        <div className="tn-patch-level">
           <Knob
-            label="Volume"
+            label="Patch volume"
             value={tone.volume}
             max={MAX_VOLUME}
             text={String(tone.volume)}
+            suffix={`/ ${MAX_VOLUME}`}
             hint="Patch volume"
             onChange={(v) => queue("volume", { volume: v })}
           />
-        </div>
-      </div>
-
-      <div className="rail-row" role="toolbar" aria-label="Tone tools">
-        <span className="rail-label">In</span>
-        <span className="rail-line" aria-hidden="true" />
-        <div className="toolbar-group">
-          <button className="button" disabled={!canUndo} onClick={() => act(() => api.undo())} title="Ctrl+Z">Undo</button>
-          <button className="button" disabled={!canRedo} onClick={() => act(() => api.redo())} title="Ctrl+Shift+Z">Redo</button>
-          <button className="button" aria-pressed={panel?.kind === "history"} onClick={() => setPanel(panel?.kind === "history" ? null : { kind: "history" })}>
-            History{history.entries.length ? ` (${history.entries.length})` : ""}
-          </button>
-        </div>
-        {onScratch && <ABSwitch tone={tone} />}
-        <div className="toolbar-group">
-          <button
-            className="button"
-            onClick={() => {
-              setCopyOf(null);
-              act(() => api.audition({ tone: NEW_TONE }), () => "Started a new tone on the scratch slot");
-            }}
-          >
-            New tone
-          </button>
-        </div>
-      </div>
-
-      <div className="rack" role="list" aria-label="Effect chain, in signal order">
-        {tone.chain.map((fx, i) => (
-          <div
-            role="listitem"
-            className={`rack-slot${drag?.over === i && drag.from !== i ? " drop-here" : ""}${drag?.from === i ? " dragging" : ""}`}
-            key={`${i}-${fx.effect}`}
-            draggable
-            onDragStart={(e) => {
-              e.dataTransfer.effectAllowed = "move";
-              setDrag({ from: i, over: null });
-            }}
-            onDragOver={(e) => {
-              if (!drag) return;
-              e.preventDefault();
-              if (drag.over !== i) setDrag({ ...drag, over: i });
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              if (drag) move(drag.from, i);
-              setDrag(null);
-            }}
-            onDragEnd={() => setDrag(null)}
-          >
-            <RackUnit
-              fx={fx}
-              info={infos[fx.effect]}
-              open={opened === i}
-              onOpen={() => setOpened(opened === i ? null : i)}
-              onKnob={(knob, value) => queue(`k:${i + 1}:${knob}`, { change: { effect: i + 1, knob, value } })}
-              onToggle={(on) => queue(`on:${i + 1}`, { change: { effect: i + 1, on } })}
-              actions={{
-                onMoveUp: i > 0 ? () => move(i, i - 1) : undefined,
-                onMoveDown: i < tone.chain.length - 1 ? () => move(i, i + 1) : undefined,
-                onSwap: () => setPanel({ kind: "swap", index: i }),
-                onRemove: () => setChain(tone.chain.filter((_, j) => j !== i), `Removed ${fx.effect}`),
-              }}
-            />
+          <div className="tn-meters">
+            <Meter label="DSP" value={tone.dsp_percent} max={100} text={`${Math.round(tone.dsp_percent)}%`} tone={near(tone.dsp_percent, 100)} />
+            <Meter label={byEffect ? "Effects" : "Positions"} value={used} max={MAX_POSITIONS} text={`${used} of ${MAX_POSITIONS}`} tone={near(used, MAX_POSITIONS)} />
           </div>
-        ))}
-        {Array.from({ length: Math.max(0, MAX_POSITIONS - used) }, (_, i) => (
-          <div role="listitem" className="rack-slot" key={`blank-${i}`}>
-            <div className="unit blank">
-              <div className="unit-face">
-                <span className="vents" aria-hidden="true" />
-                {i === 0 ? (
-                  <button className="blank-add" onClick={() => setPanel({ kind: "add" })}>
-                    <Icon name="plus" /> {tone.chain.length ? "Add an effect" : "Add the first effect"}
-                  </button>
-                ) : (
-                  <span className="visually-hidden">Free position</span>
-                )}
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="rail-row tone-actions">
-        <span className="rail-label">Out</span>
-        <span className="rail-line" aria-hidden="true" />
-        {onScratch && copyOf && (
-          <button
-            className="button primary"
-            onClick={() =>
-              // One click: the daemon keeps a copy of the old patch in a file first.
-              act(() => api.save(copyOf.slot, tone.name, true), (r) => `Saved over slot ${num(r.slot)}. The old ${copyOf.name} is kept in a file`)
-                .then((r) => r && setCopyOf(null))
-            }
-          >
-            Save over {copyOf.name}
-          </button>
-        )}
+        </div>
         {onScratch && (
-          <button className={`button${copyOf ? "" : " primary"}`} onClick={() => setSaving(true)}>
-            {copyOf ? "Keep as a new patch…" : "Keep it in a slot…"}
-          </button>
+          <>
+            <div className="tn-vsep" aria-hidden="true" />
+            <div className="tn-patch-save">
+              {copyOf && (
+                <button
+                  type="button"
+                  className="button primary"
+                  onClick={() =>
+                    // One click: the daemon keeps a copy of the old patch in a file first.
+                    act(() => api.save(copyOf.slot, tone.name, true), (r) => `Saved over slot ${num(r.slot)}. The old ${copyOf.name} is kept in a file`)
+                      .then((r) => r && setCopyOf(null))
+                  }
+                >
+                  Save to slot {num(copyOf.slot)}
+                </button>
+              )}
+              <button type="button" className={`button${copyOf ? "" : " primary"}`} onClick={() => setSaving(true)}>
+                Keep it in a slot…
+              </button>
+            </div>
+          </>
         )}
+      </section>
+
+      <div className="tn-tools" role="toolbar" aria-label="Tone tools">
+        <button type="button" className="icon-button" disabled={!canUndo} onClick={() => act(() => api.undo())} aria-label="Undo" title="Undo (Ctrl+Z)">
+          <Glyph d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />
+        </button>
+        <button type="button" className="icon-button" disabled={!canRedo} onClick={() => act(() => api.redo())} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">
+          <Glyph d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3" />
+        </button>
+        <button
+          type="button"
+          className="button"
+          aria-pressed={panel?.kind === "history"}
+          onClick={() => setPanel(panel?.kind === "history" ? null : { kind: "history" })}
+        >
+          <Glyph d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" />
+          History
+          {history.entries.length > 0 && <span className="mono faint">{history.entries.length}</span>}
+        </button>
+        {onScratch && (
+          <>
+            <span className="tn-tools-sep" aria-hidden="true" />
+            <ABSwitch tone={tone} />
+          </>
+        )}
+        <span className="spacer" />
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            setCopyOf(null);
+            act(() => api.audition({ tone: NEW_TONE }), () => "Started a new tone on the scratch slot");
+          }}
+        >
+          <Icon name="plus" size={14} />
+          New tone
+        </button>
       </div>
+
+      <section className="tn-chain-wrap" aria-label="Effect chain, input to output">
+        <div className="tn-rail" aria-hidden="true">
+          <span className="label">In</span>
+          <span className="tn-rail-line" />
+          <span className="mini tn-rail-hint">Drag a card to move it in the chain</span>
+          <span className="tn-rail-line" />
+          <span className="label">Out</span>
+        </div>
+        <ol className="tn-chain" role="list" aria-label="Effect chain, in signal order">
+          {tone.chain.map((fx, i) => (
+            <li
+              className={`tn-slot${infos[fx.effect]?.positions === 2 && !byEffect ? " double" : ""}${drag?.over === i && drag.from !== i ? " drop-here" : ""}${drag?.from === i ? " dragging" : ""}`}
+              key={`${i}-${fx.effect}`}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.effectAllowed = "move";
+                setDrag({ from: i, over: null });
+              }}
+              onDragOver={(e) => {
+                if (!drag) return;
+                e.preventDefault();
+                if (drag.over !== i) setDrag({ ...drag, over: i });
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (drag) move(drag.from, i);
+                setDrag(null);
+              }}
+              onDragEnd={() => setDrag(null)}
+            >
+              <RackUnit
+                fx={fx}
+                info={infos[fx.effect]}
+                open={opened === i}
+                onOpen={() => {
+                  setOpened(opened === i ? null : i);
+                  // On a phone the knobs sit below the chain: bring them into view.
+                  if (opened !== i) requestAnimationFrame(() => document.getElementById(EFFECT_PANEL_ID)?.scrollIntoView({ block: "nearest" }));
+                }}
+                onToggle={(on) => queue(`on:${i + 1}`, { change: { effect: i + 1, on } })}
+              />
+            </li>
+          ))}
+          {Array.from({ length: free }, (_, i) => (
+            <li className="tn-slot tn-free" key={`blank-${i}`}>
+              <button type="button" className="tn-add" onClick={() => setPanel({ kind: "add" })}>
+                <Icon name="plus" size={16} />
+                {tone.chain.length || i > 0 ? "Add an effect" : "Add the first effect"}
+              </button>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      {picked && opened !== null && (
+        <EffectPanel
+          key={`${opened}-${picked.effect}`}
+          fx={picked}
+          info={infos[picked.effect]}
+          index={opened}
+          count={tone.chain.length}
+          onClose={() => setOpened(null)}
+          onKnob={(knob, value) => queue(`k:${opened + 1}:${knob}`, { change: { effect: opened + 1, knob, value } })}
+          actions={{
+            onMoveUp: opened > 0 ? () => move(opened, opened - 1) : undefined,
+            onMoveDown: opened < tone.chain.length - 1 ? () => move(opened, opened + 1) : undefined,
+            onSwap: () => setPanel({ kind: "swap", index: opened }),
+            onRemove: () => remove(opened),
+          }}
+        />
+      )}
 
       {saving && <SaveDialog tone={tone} onClose={() => setSaving(false)} />}
       {(panel?.kind === "add" || panel?.kind === "swap") && (
@@ -227,6 +277,15 @@ export function ToneView() {
   );
 }
 
+/** A 24 px line icon that the shared icon set does not have. */
+function Glyph({ d }: { d: string }) {
+  return (
+    <svg className="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d={d} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 function NoTone() {
   const { status, linked, model } = usePedal();
   let text = "Reading the pedal…";
@@ -234,8 +293,10 @@ function NoTone() {
   else if (status?.connection === "disconnected") text = status.problem || `No pedal yet. Plug the ${model.name} in over USB; it connects by itself.`;
   else if (status?.connection === "released") text = "The pedal is free for other programs. Take it back from the bar above.";
   return (
-    <section className="tone">
-      <p className="empty vfd">{text}</p>
+    <section className="tn page">
+      <div className="empty-state tn-none">
+        <p>{text}</p>
+      </div>
     </section>
   );
 }
@@ -250,7 +311,7 @@ function NameField({ name, onCommit }: { name: string; onCommit: (name: string) 
   return (
     <input
       id="tone-name"
-      className="tone-name editable"
+      className="tn-name"
       value={value}
       maxLength={10}
       aria-label="Patch name (up to 10 characters)"
@@ -262,15 +323,15 @@ function NameField({ name, onCommit }: { name: string; onCommit: (name: string) 
   );
 }
 
-function Meter({ label, value, max, text }: { label: string; value: number; max: number; text: string }) {
-  const full = value / max;
+function Meter({ label, value, max, text, tone }: { label: string; value: number; max: number; text: string; tone: string }) {
+  const full = max ? value / max : 0;
   return (
-    <div className={`meter${full > 1 ? " over" : full > 0.9 ? " near" : ""}`}>
-      <span className="meter-label">{label}</span>
-      <span className="meter-bar" aria-hidden="true">
+    <div className={`tn-meter${tone}`}>
+      <span className="tn-meter-label">{label}</span>
+      <span className="tn-meter-bar" aria-hidden="true">
         <span style={{ width: `${Math.min(full, 1) * 100}%` }} />
       </span>
-      <span className="meter-text">{text}</span>
+      <span className="tn-meter-text">{text}</span>
     </div>
   );
 }
