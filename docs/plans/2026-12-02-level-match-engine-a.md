@@ -7,7 +7,7 @@ Track A ticks its tasks and its side of the interface checklist here. A task is 
 ## Tasks
 
 - [x] A1. Analysis on synthetic signals (`g3xn/sound.py`, `tests/test_sound.py`, 17 tests)
-- [ ] A2. Audio: WAV files, devices, the gate and the fake loop (`g3xn/audio.py`, `tests/test_audio.py`, 22 tests)
+- [x] A2. Audio: WAV files, devices, the gate and the fake loop (`g3xn/audio.py`, `tests/test_audio.py`, 22 tests)
 - [ ] A3. Pedal-side hooks (`g3xn/daemon.py` worker, `g3xn/sim.py`, `g3xn/service.py`, `tests/test_levelmatch_hooks.py`, `tests/lm_fixtures.py`, 9 tests)
 - [ ] A4. The session: queue, plan, notes and decisions (`g3xn/levelmatch.py`, `tests/test_levelmatch.py` StoreTest, 24 tests)
 - [ ] A5. The jobs: record, probe, Hi-Z gain, calibrate, measure, listen, save (`tests/test_levelmatch.py` EngineTest, 33 tests)
@@ -61,3 +61,7 @@ A block is ticked here when its Track A route or tool and its named tests are in
 1. A1, `sound.drift`. The plan's outline says drift "returns end lag minus start lag". Test 9 wants 480 ± 2 for a 480-sample stretch over 60 s. The plain difference reads 456, because the two 3 s window centres sit 57 s apart, not 60 s. So `drift` scales the difference by `len / (len - window)` and returns the drift over the whole excerpt. That is also the number `stretch(take, -drift)` needs.
 2. A1, `sound.align`. A plain argmax of the cross-correlation read 472.6 on test 9. A clock drift smears the peak into a plateau as wide as the drift across one window, and the argmax lands anywhere on it. `align` now returns the centre of the strongest peak: the correlation-weighted mean lag over the run above half its height. A clean delay still reads as its exact sample (test 8).
 3. A1, extra names in `g3xn/sound.py`: `clipped(x)` (samples at or over 0.999, used by `levels`), and `k_weight(x, rate=RATE)` takes the rate that the plan says it refuses. These are Track A internals, not part of the contract.
+4. A2, `audio._sd()`. The plan says `_sd()` catches `(ImportError, OSError)`. Tests 20 and 22 replace `_sd` with a function that raises, so the callers catch instead: `devices()` and `installed()` catch both errors, and every other caller turns them into the spec's 400 text "level match has no sound here: it needs numpy and sounddevice: pip install g3xn[levelmatch]".
+5. A2, test 16 also checks `SoundCard.record`. Its `position()` reads 0.05 s per block read, and None after. No other test covers `record` on the fake module, and the test count stays 22.
+6. A2, extra names in `g3xn/audio.py`: `patch_sound(block, patch)` (SimLoop's default process), `strum()` (SimLoop's default guitar), `TakeGate.seconds` (kept so far, for the `level` event), `TakeGate.fed`, and `SoundCard.names` and `SoundCard.channels`. `SoundCard.close()` and `SimLoop.close()` stop the loop for good, so the engine makes one loop per job.
+7. A2, device names match in any case: "benq" finds "BenQ GW2475H (Intel(R) Display Audio)".
