@@ -134,6 +134,7 @@ HEAVY = "heavy squash: it evens playing out by %.1f to 1"
 NO_BASELINE = "calibrate first: there is no Empty baseline for the squash"
 LATE = "%s %s landed %.2f s late"
 CHANGED_TAKE = "the scratch slot changed during the take: measure again"
+MISSED = "%s %s at %.1f s did not land: measure again"
 GAIN_RANGE = ("%s comes back %+.0f dB from the DI, past the 20 dB the playback gain makes up: turn that mixer "
               "channel %s, then try again")
 
@@ -162,6 +163,7 @@ class LevelMatch:
         self._lock = threading.RLock()
         self._cable = None              # never kept: the cable can move while the app is closed
         self._job = self._last = None   # the job running now (LmJob), and how the last one ended (LmDone)
+        self._saving = False            # a save is writing to the pedal: no job may start until it ends
         self._step = None               # the plan step the running job works on
         self._jobs = 0                  # job ids handed out so far
         self._thread = None
@@ -221,7 +223,7 @@ class LevelMatch:
     def busy(self):
         """The kind of the job running now, or None."""
         with self._lock:
-            return self._job["kind"] if self._job else None
+            return self._job["kind"] if self._job else "save" if self._saving else None
 
     def wave(self, pid, version=None, listen=None, columns=1000):
         """LmWave: with version, the DI excerpt that version's measure played and its take, lined up. With
@@ -564,8 +566,13 @@ class LevelMatch:
             if check:
                 check(slot)
             patch = self._version_patch(pid, n)
-        written = self._pedal("saving %s v%d to slot %d" % (pid, n, slot),
-                              lambda pedal: _write_and_select(pedal, patch, slot, replace), touches=[slot])
+            self._saving = True         # held from the busy check to the end of the write: no job slips in between
+        try:
+            written = self._pedal("saving %s v%d to slot %d" % (pid, n, slot),
+                                  lambda pedal: _write_and_select(pedal, patch, slot, replace), touches=[slot])
+        finally:
+            with self._lock:
+                self._saving = False
         with self._lock:
             moved = [o for o in self.session["queue"] if o is not p and o["saved_slot"] == slot]
             for other in moved:
@@ -995,6 +1002,9 @@ class LevelMatch:
             problems.append(LEFT % (start_s + when))
         elif not same_sound(buffer, _stomped(patch, stomps, start_s + length)):
             problems.append(CHANGED_TAKE)
+        if slot == self.model.scratch:
+            problems += [MISSED % (s["effect"], "on" if s["on"] else "off", s["at_s"]) for s in replayed
+                         if s["landed_s"] is None]
         spectrum = sound.spectrum(take)
         take_path = self._path("takes", pid, "v%d.wav" % n)
         audio.write_wav(take_path, take)
@@ -1059,9 +1069,9 @@ class LevelMatch:
         """Run work(job, loop) as job `kind` on the engine's own thread, and return the LmJob. step: the plan
         step it works on. A second job is refused, and its loop closed."""
         with self._lock:
-            if self._job:
+            if self._job or self._saving:
                 loop.close()
-                raise PedalError(BUSY % self._job["kind"])
+                raise PedalError(BUSY % (self._job["kind"] if self._job else "save"))
             self._jobs += 1
             job = {"id": self._jobs, "kind": kind, "patch": pid, "doing": "starting", "progress": None,
                    "started_at": time.time()}
@@ -1116,8 +1126,8 @@ class LevelMatch:
         self._not_busy()
 
     def _not_busy(self):
-        if self._job:
-            raise PedalError(BUSY % self._job["kind"])
+        if self._job or self._saving:
+            raise PedalError(BUSY % (self._job["kind"] if self._job else "save"))
 
     def _cable_is(self, want):
         """The swap rig's cable is `want`. The split rig has no cable to move."""
@@ -1279,7 +1289,7 @@ class LevelMatch:
                     try:
                         self._pedal("level match: a stomp",
                                     lambda pedal, position=position, on=on: pedal.set_enabled(position, on))
-                    except PedalError:
+                    except Exception:          # off the scratch slot, a missed reply, a stall: never kill the thread
                         refused.append(due)
                         break
                     landed[k] = (loop.position() or at) - LEAD
@@ -1526,8 +1536,15 @@ class LevelMatch:
             f.write(data)
 
     def _pedal(self, label, fn, touches=()):
-        """Run fn(pedal) as one short pedal job and wait for it. Never call it holding the lock."""
-        return self.submit(label, fn, touches).result(timeout=PEDAL_SECONDS)
+        """Run fn(pedal) as one short pedal job and wait for it. Never call it holding the lock. A job that does not
+        end within PEDAL_SECONDS is cancelled, so it never runs late, and ends in a PedalError."""
+        import concurrent.futures
+        future = self.submit(label, fn, touches)
+        try:
+            return future.result(timeout=PEDAL_SECONDS)
+        except concurrent.futures.TimeoutError:
+            future.cancel()
+            raise PedalError("the pedal did not finish %s within %g s" % (label, PEDAL_SECONDS)) from None
 
     def _stamp(self):
         """The time now, always later than the last stamp, so a decision never shares `now` with a read."""
@@ -1545,12 +1562,21 @@ class LevelMatch:
         self.emit(dict({"type": "levelmatch", "kind": kind}, **fields))
 
     def _load(self):
+        """The session in session.json, or a fresh one. A file that does not load or does not hold a session is
+        moved aside to session.json.bad-<time>, so one damaged file never stops the daemon from starting."""
+        path = self._path("session.json")
         try:
-            with open(self._path("session.json"), encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 session = json.load(f)
+            if not isinstance(session, dict) or not isinstance(session.get("queue", []), list):
+                raise ValueError("not a session")
+            session["rig"] = dict(fresh_rig(), **session.get("rig", {}))
         except FileNotFoundError:
-            session = {}
-        session["rig"] = dict(fresh_rig(), **session.get("rig", {}))
+            session = {"rig": fresh_rig()}
+        except (OSError, ValueError, TypeError):
+            with contextlib.suppress(OSError):
+                os.replace(path, "%s.bad-%s" % (path, time.strftime(STAMP)))
+            session = {"rig": fresh_rig()}
         for key, empty in (("source", None), ("queue", []), ("current", None)):
             session.setdefault(key, empty)
         return session

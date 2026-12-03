@@ -92,6 +92,32 @@ class StoreTest(unittest.TestCase):
 
     # --- the queue ---
 
+    def test_a_stalled_pedal_job_is_cancelled(self):
+        import concurrent.futures
+        from g3xn import levelmatch
+        stuck = concurrent.futures.Future()
+        self.lm.submit = lambda label, fn, touches=(): stuck
+        self.addCleanup(setattr, levelmatch, "PEDAL_SECONDS", levelmatch.PEDAL_SECONDS)
+        levelmatch.PEDAL_SECONDS = 0.1
+        with self.assertRaises(PedalError) as ctx:
+            self.lm._pedal("reading slot 1", lambda pedal: None)
+        self.assertEqual(str(ctx.exception), "the pedal did not finish reading slot 1 within 0.1 s")
+        self.assertTrue(stuck.cancelled())                  # it never runs late and moves the pedal
+
+    def test_a_damaged_session_starts_fresh_and_keeps_the_file(self):
+        for damage in ("{not json", '{"rig": [1, 2], "queue": {}}'):
+            with self.subTest(damage=damage):
+                with open(os.path.join(self.folder, "session.json"), "w") as f:
+                    f.write(damage)
+                state = self.make().state()                 # the daemon still starts
+                self.assertEqual((state["queue"], state["rig"]), ([], FRESH_RIG))
+                kept = glob.glob(os.path.join(self.folder, "session.json.bad-*"))
+                self.assertTrue(kept)
+                with open(sorted(kept)[-1]) as f:
+                    self.assertEqual(f.read(), damage)
+                for path in kept:
+                    os.remove(path)
+
     def test_queue_order_ref_gig_then_rest(self):
         state = self.build()
         self.assertEqual(self.ids(state), ["ref", "p107", "p106", "p120"])
@@ -1059,6 +1085,28 @@ class EngineTest(unittest.TestCase):
         self.assertNotIn("vs_reference_lu", session)
         self.assertNotIn("loudness_gap_lu", session)
 
+    def test_a_stomp_that_never_lands_is_a_problem(self):
+        import concurrent.futures
+        self.guitar = lm_fixtures.synthetic_di(3)
+        self.ready()
+        self.lm.set_patch("p107", stomps=[{"at_s": 1.0, "effect": "AnalogCho", "on": True},
+                                          {"at_s": 2.0, "effect": "AnalogCho", "on": False}])
+        submit = self.lm.submit
+
+        def refusing(label, fn, touches=()):
+            if label != "level match: a stomp":
+                return submit(label, fn, touches)
+            future = concurrent.futures.Future()
+            future.set_exception(RuntimeError("the pedal did not answer"))    # not a PedalError
+            return future
+        self.lm.submit = refusing
+        self.speed = 1
+        measure = self.measure()["measure"]
+        self.assertEqual([s["landed_s"] for s in measure["stomps"]], [None, None])
+        self.assertIn("AnalogCho on at 1.0 s did not land: measure again", measure["problems"])
+        self.assertIn("AnalogCho off at 2.0 s did not land: measure again", measure["problems"])
+        self.assertFalse([p for p in measure["problems"] if p.startswith("the pedal left")], measure["problems"])
+
     def test_switching_patch_mid_measure_skips_stomps(self):
         self.guitar = lm_fixtures.synthetic_di(3)
         self.ready()
@@ -1163,6 +1211,30 @@ class EngineTest(unittest.TestCase):
         saved = self.lm.save("p107", slot=2, replace=True)
         self.assertEqual(Patch.load(saved["kept"]).name, "AYGBMG")
         self.assertEqual(self.lm.patch("p107")["status"], "saved")
+
+    def test_a_job_waits_while_a_save_writes(self):
+        self.ready()
+        self.lm.decide("p107", "approve", 1, "", "app")
+        submit, writing, go = self.lm.submit, threading.Event(), threading.Event()
+
+        def slow(label, fn, touches=()):
+            if label.startswith("saving"):
+                writing.set()
+                go.wait(10)
+            return submit(label, fn, touches)
+        self.lm.submit = slow
+        saving = threading.Thread(target=lambda: self.lm.save("p107", slot=2))
+        saving.start()
+        self.addCleanup(saving.join)
+        self.addCleanup(go.set)
+        writing.wait(10)
+        self.assertEqual(self.lm.busy(), "save")
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.probe()
+        self.assertEqual(str(ctx.exception), "level match is busy (save): wait, or stop it first")
+        go.set()
+        saving.join(10)
+        self.assertIsNone(self.lm.busy())
 
     def test_stop_ends_a_job(self):
         self.ready()
