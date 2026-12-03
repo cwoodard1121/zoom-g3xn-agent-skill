@@ -889,7 +889,7 @@ write_patch(pedal, patch, slot, replace=False)       # write_tone uses it
 6. A version adds or removes an effect that a stomp names: the measure refuses with the `effect_in` text before playing.
 7. Two clients press Measure at once: the second gets 409 busy.
 8. The app switches pedals mid-job: refused. Closing the app mid-job: the job stops and nothing half-written is kept.
-9. The scratch slot holds a patch g3xn did not put there: the push fails with the existing `_claim_scratch` text.
+9. The scratch slot holds a patch g3xn did not put there: the push fails with the existing `_claim_scratch` text. A patch g3xn put there stays g3xn's. The state file keeps the name g3xn last wrote, the name it last gave by live edit, and the name of a write that failed half way. With autosave off, a live rename leaves the slot on the written name, and that name still counts as g3xn's.
 10. Cameron approves patches out of set order: save without a slot answers 409 until every earlier queue patch is saved or removed. He can send a slot to save out of order. The screen shows the slot before Save.
 11. A gig locked for the show covers the target slot: save refuses with the lock text.
 12. Under `--sim`, `SimLoop` reads the virtual pedal's edit buffer. Patch volume sets the gain, and patch volume 0 is silent. An enabled compressor squashes 2:1 above -30 dBFS. Recording plays a synthetic strum. It is for screens and tests, not for numbers.

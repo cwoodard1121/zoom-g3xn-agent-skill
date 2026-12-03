@@ -68,6 +68,42 @@ class VirtualPedalTest(unittest.TestCase):
         with self.assertRaises(PedalError):
             self.pedal.audition(Patch.from_dict(TONE))                  # scratch isn't ours
 
+    def test_a_live_rename_with_autosave_off_keeps_the_scratch_slot_ours(self):
+        # The G3Xn runs with autosave off. A rename by live edit leaves the stored slot on the old name.
+        self.vp.autosave = False
+        a = Patch.from_dict(dict(TONE, name="SONG A"))
+        self.pedal.push(a)                                      # a full write
+        b = Patch.from_dict(dict(TONE, name="SONG B"))
+        self.pedal.push(b)                                      # the same chain: a live rename
+        self.assertEqual(self.pedal.edit_buffer().name, "SONG B")
+        self.assertEqual(self.pedal.read(150).name, "SONG A")
+        c = Patch.from_dict({"name": "SONG C", "chain": [{"effect": "FD TWNR"}]})
+        self.pedal.push(c)                                      # another chain: a full write again
+        self.assertEqual(self.pedal.read(150).name, "SONG C")
+
+    def test_a_failed_scratch_write_keeps_the_old_name_ours(self):
+        self.pedal.audition(Patch.from_dict(dict(TONE, name="FIRST")))
+        self.pedal.select(1)
+        real = self.pedal.write
+
+        def broken(location, patch):
+            raise PedalError("patch %d did not read back as written" % location)
+        self.pedal.write = broken
+        with self.assertRaises(PedalError):
+            self.pedal.audition(Patch.from_dict(dict(TONE, name="SECOND")))
+        self.pedal.write = real
+        self.assertEqual(self.pedal.read(150).name, "FIRST")
+        self.pedal.audition(Patch.from_dict(dict(TONE, name="THIRD")))      # FIRST is still ours
+        self.assertEqual(self.pedal.read(150).name, "THIRD")
+
+    def test_a_state_file_with_only_the_old_name_still_counts(self):
+        import json
+        self.pedal.audition(Patch.from_dict(dict(TONE, name="OLDSTYLE")))
+        with open(self.vp.state_file, "w") as f:
+            json.dump({"scratch": 150, "scratch_name": "OLDSTYLE"}, f)
+        self.pedal.audition(Patch.from_dict(TONE))
+        self.assertEqual(self.pedal.read(150).name, "SIMTEST")
+
     def test_tuner(self):
         self.pedal.tuner(True)
         readings = list(self.pedal.tuner_readings(0.2))
