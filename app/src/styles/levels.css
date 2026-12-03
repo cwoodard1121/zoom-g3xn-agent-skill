@@ -186,6 +186,43 @@
 .lv-ver-spec { margin: 2px 0 0; align-items: center; font-size: var(--fs-sm); color: var(--c-text-muted); }
 .lv-ver-spec input { margin-top: 0; }
 .lv-ver-none { white-space: nowrap; }
+.lv-ver-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.lv-ver-tags .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+/* All versions: folded until tapped. The summary is the section head, with its own arrow. */
+.lv-all-versions > summary { cursor: pointer; list-style: none; min-height: 40px; }
+.lv-all-versions > summary::-webkit-details-marker { display: none; }
+.lv-all-versions > summary::before {
+  content: ""; flex: none; width: 6px; height: 6px; margin-right: 2px;
+  border-right: 1.5px solid var(--c-text-muted); border-bottom: 1.5px solid var(--c-text-muted);
+  transform: rotate(-45deg); transition: transform 120ms var(--ease-out);
+}
+.lv-all-versions[open] > summary::before { transform: rotate(45deg); }
+.lv-all-versions > summary:hover .label { color: var(--c-text-strong); }
+.lv-all-versions > summary:focus-visible { outline: 2px solid var(--c-focus); outline-offset: -2px; }
+
+/* A label field on each version: type a label, then Save */
+.lv-label { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; min-width: 0; }
+.lv-label input { flex: 1 1 160px; min-width: 0; }
+
+/* Compare: the versions Cameron labelled, Your patch first. Each line: the label, its version, its take,
+   its level against the reference and Pick this. The picked line has an ok edge. */
+.lv-compare-hint { padding: 0 14px 12px; }
+.lv-compare { list-style: none; margin: 0; padding: 0; }
+.lv-compare > li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 6px 12px;
+  padding: 10px 14px; border-top: 1px solid var(--c-border-subtle);
+}
+.lv-compare > li.is-picked { background: var(--c-surface-current); box-shadow: inset 2px 0 0 var(--c-ok); }
+.lv-cmp-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.lv-cmp-name b {
+  font-size: var(--fs-lg); font-weight: var(--fw-semibold); line-height: 1.25; color: var(--c-text-strong);
+  min-width: 0; overflow-wrap: anywhere;
+}
+.lv-cmp-name small { font-size: var(--fs-sm); color: var(--c-text-soft); }
+.lv-cmp-name .badge { align-self: center; }
+.lv-cmp-lu { min-width: 6ch; text-align: right; font-size: var(--fs-ui); }
+.lv-cmp-pick { min-width: 104px; justify-content: center; }
 
 /* The waveform and the spectra */
 .lv-glass { height: 120px; }
@@ -259,6 +296,12 @@
   .lv-page .icon-button.sm { width: 36px; height: 36px; }
   .lv-ver-pick { min-height: 36px; }
   .lv-versions > li { padding: 10px 12px; }
+  .lv-all-versions > summary { min-height: 44px; }
+  .lv-label input, .lv-label .button { min-height: 44px; }
+  .lv-compare > li { grid-template-columns: auto minmax(0, 1fr); padding: 12px; }
+  .lv-compare .lv-cmp-name { grid-column: 1 / -1; }
+  .lv-compare .lv-cmp-lu { justify-self: start; text-align: left; }
+  .lv-compare .lv-cmp-pick { grid-column: 1 / -1; width: 100%; min-height: 44px; }
   .lv-decide-buttons .spacer { display: none; }
   .lv-patch .lm-decide.lv-decide { gap: 8px; padding: 10px 12px; }
   .lv-patch .lv-decide .button { min-height: 40px; }

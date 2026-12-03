@@ -381,6 +381,37 @@ class RoutesTest(Calls, unittest.TestCase):
         self.assertEqual(names[2], "AYGBMG")
         self.assertEqual(self.vp.current, 2)
 
+    def test_label_and_pick_a_version(self):
+        self.build()
+        ws = self.events()
+        patch = self.ok("PUT", LM + "/patches/p107/versions/1", {"label": " Softer "})
+        self.assertEqual(patch, self.ok("GET", LM + "/patches/p107"))       # the patch, as GET answers it
+        self.assertEqual(([v["tag"] for v in patch["versions"]], patch["picked"]), (["Softer"], None))
+        while True:                                                         # open screens read the patch again
+            event = json.loads(ws.recv(timeout=5))
+            if event["type"] == "levelmatch" and event["kind"] == "changed":
+                self.assertEqual(event["patch"], "p107")
+                break
+        self.assertEqual(self.ok("PUT", LM + "/patches/p107/versions/1", {"picked": True})["picked"], 1)
+        patch = self.ok("PUT", LM + "/patches/p107/versions/1", {"picked": False}, claude=True)
+        self.assertEqual(([v["tag"] for v in patch["versions"]], patch["picked"]), (["Softer"], None))
+        patch = self.ok("PUT", LM + "/patches/p107/versions/1", {"label": None, "picked": True})
+        self.assertEqual(([v["tag"] for v in patch["versions"]], patch["picked"]), ([None], 1))
+        self.assertEqual(self.ok("PUT", LM + "/patches/p107/versions/1", {})["picked"], 1)   # nothing sent: no change
+        self.refused("PUT", LM + "/patches/p107/versions/1", {"label": ""}, 400, "a label is 1 to 24 characters")
+        self.refused("PUT", LM + "/patches/p107/versions/1", {"label": "x" * 25}, 400, "a label is 1 to 24 characters")
+        self.refused("PUT", LM + "/patches/p999/versions/1", {"label": "Softer"}, 404,
+                     "no patch 'p999' in the walk-through")
+        self.refused("PUT", LM + "/patches/p107/versions/9", {"picked": True}, 404, "p107 has no version 9")
+
+    def test_measure_with_a_label(self):
+        self.build()
+        self.ready()
+        self.refused("POST", LM + "/patches/p107/measure", {"label": ""}, 400, "a label is 1 to 24 characters")
+        version = self.measure(from_version=1, volume=100, label="Bolder")
+        self.assertEqual((version["n"], version["tag"]), (2, "Bolder"))
+        self.assertEqual([v["tag"] for v in self.ok("GET", LM + "/patches/p107")["versions"]], [None, "Bolder"])
+
     def test_events_job_level_changed_done(self):
         self.build()
         self.probe_first()
