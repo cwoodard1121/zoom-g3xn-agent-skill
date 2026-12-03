@@ -721,7 +721,9 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
 
     @app.post("/api/backup", tags=["pedal"])
     async def backup(req: BackupRequest = BackupRequest()):
-        """Copy every slot to .zptc files (default ~/g3xn-backups/<timestamp>)."""
+        """Copy every slot to .zptc files (default ~/g3xn-backups/<timestamp>). Refused while a level match job
+        plays: 150 slot reads hold the pedal worker, and the job's stomps and record watcher wait on it."""
+        _refuse_if_lm_busy()
         return await run("backing up every patch", lambda p: service.backup(p, req.folder))
 
     # --- patches ---
@@ -1259,6 +1261,10 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
         if action["do"] == "talk":
             talk.press() if pressed else talk.release()
             return
+        kind = levelmatch.busy()
+        if kind:                # nothing else may change what the pedal plays during a level match job
+            hub.emit({"type": "footswitch", "error": LM_BUSY % kind})
+            return
         job = worker.submit(action["do"].replace("_", " "), lambda p: footswitch_job(p, action))
         job.add_done_callback(footswitch_done)
 
@@ -1512,6 +1518,12 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
         """The split rig's one-time Hi-Z gain, with the aux in the Hi-Z channel. Starts a job."""
         return await asyncio.to_thread(levelmatch.hiz)
 
+    @app.post("/api/levelmatch/tone", tags=["levelmatch"])
+    async def lm_tone():
+        """A test tone through the loop, with a verdict that says which half of the loop is broken. Needs no
+        cable, no probe and no queue, and changes nothing in the rig. Starts a job."""
+        return await asyncio.to_thread(levelmatch.tone)
+
     @app.post("/api/levelmatch/calibrate", tags=["levelmatch"])
     async def lm_calibrate(req: LmCalibrateRequest = LmCalibrateRequest()):
         """Play a DI excerpt through the loop and solve the playback gain or the recorder offset. Starts a job."""
@@ -1572,6 +1584,12 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
         return await asyncio.to_thread(levelmatch.save, pid, req.slot, req.replace,
                                        lambda slot: refuse_if_locked([slot]))
 
+    @app.post("/api/levelmatch/scratch/clear", tags=["levelmatch"])
+    async def lm_clear_scratch():
+        """Write an Empty patch over the scratch slot when a job found a patch g3xn did not put there. The old
+        patch is kept in a file. Refused while a job runs, or while a locked gig holds the slot."""
+        return await asyncio.to_thread(levelmatch.clear_scratch, lambda slot: refuse_if_locked([slot]))
+
     @app.get("/api/levelmatch/job", tags=["levelmatch"])
     async def lm_job():
         """The level match job running now, and how the last one ended (its result or error)."""
@@ -1631,9 +1649,21 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
             hub.clients.discard(q)
 
     if os.path.isdir(UI_DIR):
-        app.mount("/", StaticFiles(directory=UI_DIR, html=True), name="ui")
+        app.mount("/", UiFiles(directory=UI_DIR, html=True), name="ui")
 
     return app
+
+
+class UiFiles(StaticFiles):
+    """app/dist as the daemon serves it. index.html (and every page outside assets/) answers Cache-Control:
+    no-cache, so the Electron window asks again after npm run build and never keeps an old screen. The files
+    under assets/ carry a hash in their names, so they keep the default."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if not path.replace("\\", "/").startswith("assets/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def start_in_thread(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, gigs_folder=None,

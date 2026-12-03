@@ -3,7 +3,7 @@
 // the live input level while a recording or a listen runs.
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { LevelMatch, LmCable, LmClip, LmDevices, LmProbe, LmRigRequest, LmSetup } from "../api";
+import type { LevelMatch, LmCable, LmClip, LmDevices, LmProbe, LmRigRequest, LmSetup, LmTone } from "../api";
 import { usePedal } from "../pedal";
 
 const SETUPS: { setup: LmSetup; label: string }[] = [
@@ -21,11 +21,16 @@ const CHECKS = [
 ] as const;
 const METER = Array.from({ length: 30 }, (_, i) => -60 + 2 * i); // each segment's floor, in dBFS
 const NO_GAIN = "calibrate with solve gain first: the playback gain is not solved on this rig";
-const NO_HIZ = "measure the Hi-Z gain first";
+const NO_LEVEL = "set the playback level first: measure the Hi-Z gain, or calibrate with solve gain";
 
 /** A dB number with its sign, and a true minus. */
 export const signed = (x: number, digits = 1) => `${x < 0 ? "−" : "+"}${Math.abs(x).toFixed(digits)}`;
-export const clock = (t: number) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+/** A time as hour and minute, with the day in front when it is not today. */
+export const clock = (t: number) => {
+  const at = new Date(t * 1000);
+  const time = at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString(undefined, { day: "numeric", month: "short" })} ${time}`;
+};
 
 /** Why the cable stops an action that needs `need` in the pedal input, in the daemon's words.
  * Null when that cable is in, and on the split rig, which has no cable to move. */
@@ -66,19 +71,31 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
   const auxWhy = cableWhy(lm.cable, "aux");
   const calibrateWhy =
     auxWhy ??
-    (split && rig.hiz_at === null ? NO_HIZ
-      : !lm.clips.some((c) => c.setup === rig.setup) ? `record a DI on the ${rig.setup} rig first: calibrate plays one`
-      : null);
+    (!lm.clips.some((c) => c.setup === rig.setup) ? `record a DI on the ${rig.setup} rig first: calibrate plays one` : null);
   const usable = (c: LmClip) => c.clipped === 0 && c.setup === rig.setup;
   const clipName = lm.clips.some((c) => c.name === clip && usable(c)) ? clip : "";
-  const solve = split ? "offset" : rig.calibrated_at === null ? "gain" : solvePick;
+  // The playback gain is solved on this rig. Split: a Hi-Z gain or a calibrate with Gain set it. Until then
+  // Calibrate solves the gain.
+  const hasLevel = split ? rig.hiz_at !== null || rig.gain_at !== null : rig.calibrated_at !== null;
+  const solve = hasLevel ? solvePick : "gain";
   const calibrate = () =>
     act(() => api.lmCalibrate({ clip: clipName || undefined, start_s: Number(start), seconds: Number(length), solve }));
 
   // The last probe's marker or mute reading, until another job runs. LmRig keeps neither.
   const probe = lm.last?.job.kind === "probe" && lm.last.error === null && lm.last.result ? (lm.last.result as LmProbe) : null;
   const probeDb = probe && (split ? probe.mute_db : probe.marker_db);
+  // The last test tone's verdict, until another job runs.
+  const tone = lm.last?.job.kind === "tone" && lm.last.error === null && lm.last.result ? (lm.last.result as LmTone) : null;
+  // The last job found a patch g3xn did not put on the scratch slot. Clear shows only next to that error.
+  const scratchTaken = lm.last?.error?.includes("press Clear the scratch slot") ? lm.last.error : null;
+  const clearScratch = async () => {
+    const done = await act(() => api.lmClearScratch(), (r) =>
+      r.kept ? `Scratch slot ${r.cleared} cleared. The old patch is kept in ${r.kept}.` : `Scratch slot ${r.cleared} cleared.`);
+    if (done) api.levelMatch().then(onState, () => {});
+  };
   const level = levelmatch.level;
+  // The last calibrate failed: Play through waits for one that passes, whatever calibrated_at says.
+  const calibrateFailed = rig.checks.some((c) => c.kind === "calibrate" && !c.passed);
 
   return (
     <section className="lm-rig" aria-labelledby="rig-title">
@@ -94,7 +111,7 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
                 setup !== rig.setup &&
                 setRig({ setup }, (s) =>
                   setup === "swap" ? "One cable. Press Guitar in or Aux in."
-                  : s.rig.hiz_at === null ? "Two channels. Hi-Z gain first, then Probe."
+                  : s.rig.hiz_at === null ? "Two channels. Probe, record a take, then calibrate with Gain (or measure the Hi-Z gain)."
                   : "Two channels. Probe, then record.")
               }
             >
@@ -153,7 +170,9 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
         <li className="vfd">delay {rig.delay_ms === null ? "–" : `${rig.delay_ms.toFixed(1)} ms`}</li>
         <li className="vfd">Empty baseline {rig.baseline_slope === null ? "–" : rig.baseline_slope.toFixed(2)}</li>
         <li className="vfd">{rig.probed_at === null ? "not probed" : `probed ${clock(rig.probed_at)}`}</li>
-        <li className="vfd">{rig.calibrated_at === null ? "not calibrated" : `calibrated ${clock(rig.calibrated_at)}`}</li>
+        <li className="vfd">
+          {calibrateFailed ? "calibrate failed" : rig.calibrated_at === null ? "not calibrated" : `calibrated ${clock(rig.calibrated_at)}`}
+        </li>
         {probe && (
           <li className="vfd">
             {split ? "mute" : "marker"} {probeDb === null ? "–" : `${signed(probeDb, split ? 1 : 2)} dB`}
@@ -165,19 +184,20 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
         <button className="button primary" disabled={busy || auxWhy !== null} title={auxWhy ?? undefined} onClick={() => act(() => api.lmProbe())}>
           Probe
         </button>
-        {!split && (
-          <span className="segmented" role="group" aria-label="Solve">
-            <button aria-pressed={solve === "gain"} onClick={() => setSolvePick("gain")}>Gain</button>
-            <button
-              aria-pressed={solve === "offset"}
-              disabled={rig.calibrated_at === null}
-              title={rig.calibrated_at === null ? NO_GAIN : undefined}
-              onClick={() => setSolvePick("offset")}
-            >
-              Offset
-            </button>
-          </span>
-        )}
+        <button className="button" disabled={busy} title="A 440 Hz tone through the pedal. It says which half of the loop is broken." onClick={() => act(() => api.lmTone())}>
+          Test tone
+        </button>
+        <span className="segmented" role="group" aria-label="Solve">
+          <button aria-pressed={solve === "gain"} onClick={() => setSolvePick("gain")}>Gain</button>
+          <button
+            aria-pressed={solve === "offset"}
+            disabled={!hasLevel}
+            title={hasLevel ? undefined : split ? NO_LEVEL : NO_GAIN}
+            onClick={() => setSolvePick("offset")}
+          >
+            Offset
+          </button>
+        </span>
         <label className="field">
           <span>DI</span>
           <select value={clipName} onChange={(e) => setClip(e.target.value)}>
@@ -199,7 +219,25 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
           Calibrate
         </button>
       </div>
-      {!split && <p className="lm-hint">After the monitor dial moves, calibrate with Offset before you record another DI.</p>}
+      {tone && <p className={`detail-note${tone.passed ? "" : " error"}`} role="status">Test tone: {tone.verdict}.</p>}
+      {scratchTaken && (
+        <div className="lm-row">
+          <p className="detail-note error" role="alert">{scratchTaken}.</p>
+          <button className="button" disabled={busy} title="Write an Empty patch over the scratch slot. The old patch is kept in a file." onClick={clearScratch}>
+            Clear the scratch slot
+          </button>
+        </div>
+      )}
+      {(auxWhy || calibrateWhy) && (
+        <p className="lm-hint">
+          {auxWhy ? `Probe and Calibrate: ${auxWhy}.` : `Calibrate: ${calibrateWhy}.`}
+        </p>
+      )}
+      {split ? (
+        <p className="lm-hint">Hi-Z gain, or record a take and calibrate with Gain: both set the playback level</p>
+      ) : (
+        <p className="lm-hint">After the monitor dial moves, calibrate with Offset before you record another DI.</p>
+      )}
 
       <div className="lm-checks">
         {CHECKS.map(({ kind, label }) => {

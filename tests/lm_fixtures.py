@@ -64,6 +64,35 @@ def synthetic_di(seconds):
     return x * min(1.0, 0.5 / np.max(np.abs(x)))
 
 
+def plucks(t, seconds, seed=7):
+    """A guitar stand-in worked out at any times t (seconds), so a test can read it on a drifting clock:
+    plucked notes every 0.25 to 0.6 s, each 24 harmonics under 6 kHz with a 4 ms attack and a 0.4 s decay."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    x, on = np.zeros(len(t)), 0.0
+    while on < seconds - 1.0:
+        f0, amp, phase = rng.choice([82.4, 110, 146.8, 196, 246.9, 329.6]), rng.uniform(0.05, 0.2), rng.uniform(0, 6.28, 25)
+        near = (t >= on) & (t < on + 1.2)
+        u = t[near] - on
+        envelope = np.exp(-u / 0.4) * np.where(u < 0.004, 0.5 - 0.5 * np.cos(np.pi * u / 0.004), 1.0)
+        x[near] += amp * envelope * sum(np.sin(2 * np.pi * f0 * k * u + phase[k]) / k
+                                        for k in range(1, 25) if f0 * k < 6000)
+        on += rng.uniform(0.25, 0.6)
+    return x * 0.6
+
+
+def drifted_loop(seconds, ppm, lead=0.3, tail=1.0, delay_ms=79.0):
+    """(sent, rec): plucks() as sent, and as a loop records it with `lead` s before and `tail` s after, delay_ms
+    late, on a recorder clock that runs ppm parts per million fast. Each sample is worked out at its own time,
+    so the drift adds no interpolation error."""
+    import numpy as np
+    sent = plucks(np.arange(int(seconds * RATE)) / RATE, seconds)
+    n = int(lead * RATE) + len(sent) + int(tail * RATE)
+    at = (np.arange(n) - delay_ms * RATE / 1000) / (1 + ppm * 1e-6) / RATE - lead
+    rec = plucks(at, seconds) * ((at >= 0) & (at < seconds))
+    return sent, rec + np.random.default_rng(1).standard_normal(n) * 1e-4
+
+
 def volume_gain(x, patch):
     """The engine tests' pedal for SimLoop: patch volume sets the gain, 10 ** ((volume - 100) / 20), so
     volume 106 reads +6 dB and volume 0 is silent. With Comp on it squashes 2:1 above -50 dBFS, on

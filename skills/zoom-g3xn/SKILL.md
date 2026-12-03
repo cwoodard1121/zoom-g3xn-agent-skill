@@ -121,7 +121,8 @@ These tools work only while the g3xn app runs. Level match makes each patch as l
 | Tool | Use it to |
 |---|---|
 | `level_match_status(patch)` / `level_match_setup(backup, gig)` | see the rig, the queue and one patch, and start the walk-through from a backup and a saved gig |
-| `level_match_hiz()` | the split rig's one-time Hi-Z gain: start it only after Cameron says the aux is in the Hi-Z channel |
+| `level_match_hiz()` | the split rig's one-time Hi-Z gain: start it only after Cameron says the aux is in the Hi-Z channel. Cameron's own way skips it: a take through the Hi-Z channel, then `level_match_check("calibrate", solve="gain")` |
+| `level_match_tone()` | a test tone through the loop when a probe fails or nothing comes back: its `verdict` says which half of the loop is broken |
 | `level_match_record(clip, patch)` / `level_match_listen(patch)` | record a DI (guitar volume at 9), or record Cameron playing live through a version |
 | `level_match_check(kind)` | `"probe"` the loop, then `"calibrate"` it: measure waits for a passing calibrate |
 | `level_match_measure(patch, from_version, changes, volume, why)` | make a version and measure it: loudness, squash and EQ, with a waveform PNG and an EQ PNG to read |

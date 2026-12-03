@@ -215,6 +215,7 @@ class _Loop:
     def __init__(self):
         self._at = None                         # samples sent (playrec) or recorded (record), None when idle
         self._closed = threading.Event()
+        self.dropped = 0                        # blocks the last playrec lost to an overflow or an underflow
 
     def position(self):
         """Seconds of the padded signal sent so far during playrec, lead included. Seconds since
@@ -243,18 +244,19 @@ class SoundCard(_Loop):
 
     def playrec(self, signal, lead=0.3, tail=1.0, stop=None):
         """Play signal with lead and tail seconds of silence round it, and record what comes back.
-        ValueError when the signal peaks over 0.99."""
+        ValueError when the signal peaks over 0.99. dropped then counts the blocks the stream lost."""
         np = _np()
         out = left_only(_padded(signal, lead, tail))
-        rec = []
+        rec, self.dropped = [], 0
         with self._open("Stream", device=(self.input, self.output), channels=(self.channels, 2)) as stream:
             for at in range(0, len(out), BLOCK):
                 if self._stopped(stop):
                     break
                 self._at = at
                 block = out[at:at + BLOCK]
-                stream.write(np.pad(block, ((0, BLOCK - len(block)), (0, 0))))
-                data, _ = stream.read(BLOCK)
+                underflow = stream.write(np.pad(block, ((0, BLOCK - len(block)), (0, 0))))
+                data, overflow = stream.read(BLOCK)
+                self.dropped += bool(underflow) + bool(overflow)    # the two cards' clocks ran out of slack
                 rec.append(data[:, 0].copy())
         return np.concatenate(rec)[:len(out)] if rec else np.zeros(0, "float32")
 

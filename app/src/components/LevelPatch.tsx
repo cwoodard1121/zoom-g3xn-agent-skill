@@ -144,16 +144,19 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
     : lm.clips.some((c) => c.name === name) ? `there's already a DI called ${name}: pick another name`
     : null;
   const recordWhy = split
-    ? rig.hiz_at === null ? "Measure the Hi-Z gain first." : rig.probed_at === null ? "Probe the loop first." : null
+    ? rig.probed_at === null ? "Probe the loop first." : null
     : rig.probed_at === null ? "Probe the loop first: Aux in, then Probe." : cableWhy(lm.cable, "guitar");
   const measureWhy =
     cableWhy(lm.cable, "aux") ??
-    (rig.calibrated_at === null ? "calibrate the loop first (aux in, the DI patch)"
+    (patch.steps.find((s) => s.key === "calibrate")?.status !== "done" ? "calibrate the loop first (aux in, the DI patch)"
       : !clip ? `${patch.name} has no DI yet: record one with the guitar in`
       : clip.setup !== rig.setup ? `${clip.name} was recorded on the ${clip.setup} rig: record it again, or switch the rig back`
       : clip.clipped > 0 ? `${clip.name} clipped while it was recorded: record it again`
       : null);
   const listenWhy = split ? "Listen needs the guitar in the pedal: switch the rig to one cable" : cableWhy(lm.cable, "guitar");
+  // The newest measure played another DI than the patch has now: its numbers and pictures are of that take.
+  const newest = measured[measured.length - 1];
+  const stale = patch.clip && newest && newest.measure!.clip !== patch.clip ? newest : null;
 
   // Where Save puts it. The screen always sends this slot, so it keeps the set order itself.
   const slot = patch.target_slot ?? patch.saved_slot ?? (id === "ref" ? 1 : lm.next_slot);
@@ -323,9 +326,22 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
             </button>
           </div>
         )}
+        {version && (measureWhy || (!split && listenWhy)) && (
+          <p className="lm-hint">
+            {measureWhy && `Play through: ${measureWhy}.`} {!split && listenWhy && `Listen: ${listenWhy}.`}
+          </p>
+        )}
       </div>
 
-      <WaveView wave={wave} label={waveVersion === null ? "The DI" : `DI and v${waveVersion}`} />
+      {stale && (
+        <p className="lm-hint">
+          New DI {patch.clip}: v{stale.n} played {stale.measure!.clip}. Play v{stale.n} through again to update the numbers.
+        </p>
+      )}
+      <WaveView
+        wave={wave}
+        label={waveVersion === null || !version?.measure ? `The DI ${patch.clip ?? ""}`.trim() : `DI ${version.measure.clip} and v${waveVersion}`}
+      />
       <SpectrumView spectrum={spectrum} highlight={version?.n ?? null} />
 
       {measured.length > 0 && (
@@ -335,12 +351,12 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
             <thead>
               <tr>
                 <th scope="col"><span className="visually-hidden">Reading</span></th>
-                {lm.reference && <th scope="col">Reference</th>}
+                {lm.reference && <th scope="col">Reference <small>{lm.reference.clip}</small></th>}
                 {measured.map((v) => {
                   const off = v.measure!.metrics.vs_reference_lu;
                   return (
                     <th key={v.n} scope="col" className={otherRig(v.measure!.clip)}>
-                      v{v.n} {off !== null && Math.abs(off) <= 1 && <span className="badge">matched</span>}
+                      v{v.n} <small>{v.measure!.clip}</small> {off !== null && Math.abs(off) <= 1 && <span className="badge">matched</span>}
                     </th>
                   );
                 })}

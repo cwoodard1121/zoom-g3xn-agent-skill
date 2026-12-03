@@ -11,6 +11,7 @@ import unittest
 
 import lm_fixtures
 from lm_fixtures import GIG
+from g3xn import Patch
 
 HAVE_NUMPY = importlib.util.find_spec("numpy") is not None
 try:
@@ -142,11 +143,11 @@ class RoutesTest(Calls, unittest.TestCase):
         lm_fixtures.use_fake_sd(self)
         self.backup = lm_fixtures.backup_folder(self)
         self.vp = lm_fixtures.utb_pedal()
-        self.speed, self.guitar = 8, None
+        self.speed, self.guitar, self.hiz = 8, None, None
         self.url = lm_daemon(self, self.vp, self.make_loop)
 
     def make_loop(self, output, input):
-        return SimLoop(self.vp, process=lm_fixtures.volume_gain, guitar=self.guitar, speed=self.speed)
+        return SimLoop(self.vp, process=lm_fixtures.volume_gain, guitar=self.guitar, speed=self.speed, hiz=self.hiz)
 
     def build(self):
         build_queue(self.url, self.backup)
@@ -201,6 +202,44 @@ class RoutesTest(Calls, unittest.TestCase):
         self.assertEqual(self.ok("GET", LM + "/job"), {"job": None, "last": None})     # nothing started
         self.ready()
         self.refused("POST", LM + "/patches/p106/measure", {}, 409, "p106 has no DI yet")
+
+    def test_clear_the_scratch_slot(self):
+        # Finding A: a leftover patch on the scratch slot. The job says the way out, and the route takes it.
+        self.vp.slots[150] = Patch.blank("UTB v2").encode()
+        self.cable("aux")
+        done = self.finish(self.ok("POST", LM + "/probe", {}))
+        self.assertEqual(done["error"], "scratch slot 150 holds 'UTB v2': press Clear the scratch slot (a copy is "
+                                        "kept) or pick another scratch slot")
+        cleared = self.ok("POST", LM + "/scratch/clear", {})
+        self.assertEqual(cleared["cleared"], 150)
+        self.assertEqual(Patch.load(cleared["kept"]).name, "UTB v2")
+        self.assertEqual(Patch.decode(self.vp.slots[150]).name, "Empty")
+        self.assertIsNone(self.ok("GET", LM + "/job")["last"])
+        self.assertTrue(self.result(self.ok("POST", LM + "/probe", {}))["passed"])
+
+    def test_split_calibrate_by_gain(self):
+        # Rig event C, Cameron's method: no Hi-Z gain step. Record a take, then calibrate with Gain.
+        self.build()
+        self.hiz, self.guitar = (lambda x: x * 2), lm_fixtures.synthetic_di(8) / 4
+        self.ok("PUT", LM + "/rig", {"setup": "split"})
+        self.refused("POST", LM + "/calibrate", {"solve": "offset"}, 409, "set the playback level first")
+        probe = self.result(self.ok("POST", LM + "/probe", {}))
+        self.assertTrue(probe["passed"], probe["checks"])
+        self.record("utb", pid="ref")
+        calibration = self.result(self.ok("POST", LM + "/calibrate", {"start_s": 0, "seconds": 0}))
+        self.assertTrue(calibration["passed"], calibration["checks"])
+        self.assertEqual(calibration["solve"], "gain")
+        rig = self.ok("GET", LM)["rig"]
+        self.assertEqual((rig["hiz_at"], rig["gain_at"] is not None), (None, True))
+        self.assertEqual(self.measure("ref")["n"], 1)
+
+    def test_tone_needs_no_cable_and_no_queue(self):
+        job = self.ok("POST", LM + "/tone", {})
+        self.assertEqual((job["kind"], job["patch"]), ("tone", None))
+        tone = self.result(job)
+        self.assertEqual(tone["verdict"], "the tone came back at %+.1f dB: the loop works" % tone["gain_db"])
+        self.assertTrue(tone["passed"])
+        self.assertIsNone(self.ok("GET", LM)["rig"]["probed_at"])
 
     def test_record_calibrate_measure_end_to_end(self):
         self.build()
@@ -368,6 +407,50 @@ class NoSoundTest(Calls, unittest.TestCase):
 
 @unittest.skipUnless(HAVE_NUMPY, "level match needs numpy: pip install g3xn[levelmatch]")
 @unittest.skipIf(start_in_thread is None, "pip install g3xn[app] to test the daemon")
+class FootswitchBusyTest(Calls, unittest.TestCase):
+    """A MIDI footswitch bound to a pedal action does nothing while a level match job plays: a patch switch
+    mid-probe would play the chirps through a real patch."""
+
+    def setUp(self):
+        from test_daemon import FakeController
+        lm_fixtures.use_fake_sd(self)
+        self.opened = {}
+
+        def open_input(name, callback):
+            self.opened[name] = FakeController(name, callback)
+            return self.opened[name]
+        backup, self.vp, guitar = lm_fixtures.backup_folder(self), lm_fixtures.utb_pedal(), lm_fixtures.synthetic_di(30)
+        folder = lm_fixtures.temp_folder(self)
+        self.url, stop = start_daemon(self.vp, levelmatch_folder=folder, footswitches=Footswitches(
+            list_inputs=lambda: ["Foot Controller"], open_input=open_input),
+            sound=lambda o, i: SimLoop(self.vp, process=lm_fixtures.volume_gain, guitar=guitar))
+        self.addCleanup(stop)
+        build_queue(self.url, backup)
+
+    def test_a_footswitch_waits_while_a_job_plays(self):
+        self.ok("PUT", "/api/midi/inputs", {"inputs": ["Foot Controller"]})
+        self.ok("POST", "/api/midi/bindings", {"message": {"type": "control_change", "control": 80},
+                                               "action": {"do": "select", "slot": 2}})
+        self.cable("guitar")
+        listen = self.ok("POST", LM + "/patches/p107/listen", {"seconds": 60})
+        self.addCleanup(lambda: (self.ok("POST", LM + "/job/stop", {"keep": False}), self.finish(listen)))
+        deadline = time.time() + 10
+        while self.vp.current != 150 and time.time() < deadline:
+            time.sleep(0.02)
+        with ws_connect("ws://127.0.0.1:%d/api/events" % int(self.url.rsplit(":", 1)[1])) as ws:
+            self.opened["Foot Controller"].press("control_change", control=80, value=127)
+            said = None
+            while said is None:
+                ev = json.loads(ws.recv(timeout=5))
+                if ev["type"] == "footswitch" and "error" in ev:
+                    said = ev["error"]
+        self.assertEqual(said, BUSY)
+        time.sleep(0.3)
+        self.assertEqual(self.vp.current, 150)
+
+
+@unittest.skipUnless(HAVE_NUMPY, "level match needs numpy: pip install g3xn[levelmatch]")
+@unittest.skipIf(start_in_thread is None, "pip install g3xn[app] to test the daemon")
 class BusyRoutesTest(Calls, unittest.TestCase):
     """While a listen runs, every route that changes what the pedal plays waits with 409 busy."""
 
@@ -408,6 +491,7 @@ class BusyRoutesTest(Calls, unittest.TestCase):
 
     def test_backup_restore_waits(self):
         self.refused("POST", "/api/backups/restore", {"backup": "any", "slot": 2}, 409, BUSY)
+        self.refused("POST", "/api/backup", {}, 409, BUSY)       # 150 slot reads would hold the pedal worker
 
     def test_stomp_and_release_wait(self):
         self.refused("POST", "/api/stomp", {"effect": 1, "on": True}, 409, BUSY)
@@ -417,6 +501,7 @@ class BusyRoutesTest(Calls, unittest.TestCase):
         self.refused("POST", "/api/tuner", {"on": True}, 409, BUSY)
         self.refused("POST", "/api/tuner/read", {"seconds": 1}, 409, BUSY)
         self.refused("POST", LM + "/patches/p107/save", {}, 409, BUSY)
+        self.refused("POST", LM + "/scratch/clear", {}, 409, BUSY)
 
 
 @unittest.skipUnless(HAVE_NUMPY, "level match needs numpy: pip install g3xn[levelmatch]")
@@ -444,13 +529,12 @@ class SplitRoutesTest(Calls, unittest.TestCase):
         self.assertEqual(self.ok("GET", LM)["cable"], "split")
         self.refused("PUT", LM + "/rig", {"cable": "aux"}, 400, "the split rig has no cable to move")
         self.refused("PUT", LM + "/rig", {"playback_gain_db": 3}, 400,
-                     "the split rig takes its playback gain from the Hi-Z channel: measure the Hi-Z gain again")
+                     "the split rig sets its playback gain itself: measure the Hi-Z gain, or calibrate with solve gain")
         self.assertEqual(self.ok("GET", LM)["rig"]["playback_gain_db"], state["rig"]["playback_gain_db"])
         self.refused("POST", LM + "/patches/p107/listen", {}, 409,
                      "Listen needs the guitar in the pedal: switch the rig to one cable")
         self.refused("POST", LM + "/record", {"clip": "x"}, 400, "the split rig records a DI for one patch: send patch")
-        self.refused("POST", LM + "/calibrate", {"solve": "gain"}, 400,
-                     "the split rig takes its playback gain from the Hi-Z channel: use solve offset")
+        self.refused("POST", LM + "/calibrate", {"solve": "loud"}, 400, "solve is gain or offset")
 
     def test_hiz_probe_record_calibrate_measure(self):
         self.ok("PUT", LM + "/rig", {"setup": "split"})

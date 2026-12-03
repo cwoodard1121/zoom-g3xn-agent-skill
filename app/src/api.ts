@@ -302,7 +302,7 @@ export type LmSource = "app" | "claude";
 export type LmStepKey = "di" | "calibrate" | "baseline" | "propose" | "versions" | "approve" | "save";
 export type LmStepStatus = "todo" | "doing" | "done" | "skipped";
 export type LmPatchStatus = "todo" | "working" | "approved" | "saved" | "removed";
-export type LmJobKind = "probe" | "hiz" | "calibrate" | "record" | "measure" | "listen";
+export type LmJobKind = "probe" | "hiz" | "tone" | "calibrate" | "record" | "measure" | "listen";
 export type LmNoteKind = "proposal" | "finding" | "question" | "note";
 export type LmDecisionKind = "approve" | "deny" | "remove" | "note";
 
@@ -314,7 +314,7 @@ export interface LmRig {
   setup: LmSetup; // kept in session.json, unlike the cable
   output: string; // part of a WASAPI output name: "BenQ"
   input: string; // part of a WASAPI input name: "Rocksmith"
-  playback_gain_db: number; // added to the DI before it goes out; split: -hiz_gain_db, never set by hand
+  playback_gain_db: number; // added to the DI before it goes out; split: from the Hi-Z gain or a gain solve, never by hand
   offset_db: number; // added to every level the recorder reads; split: Hi-Z channel gain over pedal channel gain
   delay_ms: number | null; // round trip, from the last calibrate
   baseline_slope: number | null; // the DI patch's squash slope; split: the Empty patch's
@@ -322,6 +322,7 @@ export interface LmRig {
   probed_at: number | null; // set only by a probe whose checks all passed; cleared by a failed dial check
   hiz_gain_db: number | null; // split: the Hi-Z channel's return against the sent signal
   hiz_at: number | null; // set only by a Hi-Z gain whose checks all passed
+  gain_at: number | null; // split: the last passing calibrate with solve gain; it sets the playback level as hiz_at does
   loop_db: number | null; // split: the pedal channel's loop gain, from the first passing calibrate after a Hi-Z gain
   dial_at: number | null; // split: the last passed dial check, or the calibrate that stored loop_db
   checks: LmCheck[]; // from the last probe, the last calibrate and the last Hi-Z gain
@@ -518,9 +519,20 @@ export interface LmHiz {
   passed: boolean;
 }
 
+export interface LmTone {
+  sent_db: number; // the 440 Hz tone's peak as sent: -20 dBFS
+  back_db: number; // the 440 Hz sine's peak in the return's steady part, dBFS
+  gain_db: number; // back_db - sent_db
+  noise_db: number; // the RMS of 3 s of silence, dBFS
+  hum_db: number; // the 60 Hz hum in that silence, dBFS as the RMS of a sine
+  clipped: number;
+  verdict: string; // which half of the loop is broken, or that it works
+  passed: boolean; // the loop works
+}
+
 export interface LmCalibration {
   clip: string;
-  solve: "gain" | "offset"; // always "offset" on the split rig
+  solve: "gain" | "offset"; // "gain" until the rig's playback gain is solved
   playback_gain_db: number;
   offset_db: number;
   delay_ms: number;
@@ -708,6 +720,7 @@ export const api = {
   lmSetPatch: (id: string, req: LmPatchRequest) => call<LmPatch>("PUT", `/api/levelmatch/patches/${encodeURIComponent(id)}`, req),
   lmProbe: () => call<LmJob>("POST", "/api/levelmatch/probe", {}),
   lmHiz: () => call<LmJob>("POST", "/api/levelmatch/hiz", {}),
+  lmTone: () => call<LmJob>("POST", "/api/levelmatch/tone", {}),
   lmCalibrate: (req: LmCalibrateRequest = {}) => call<LmJob>("POST", "/api/levelmatch/calibrate", req),
   lmRecord: (req: LmRecordRequest) => call<LmJob>("POST", "/api/levelmatch/record", req),
   lmMeasure: (id: string, req: LmMeasureRequest = {}) => call<LmJob>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/measure`, req),
@@ -718,6 +731,8 @@ export const api = {
     call<LmPatch>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/decision`, req),
   lmSave: (id: string, req: { slot?: number; replace?: boolean } = {}) =>
     call<LmSaved>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/save`, req),
+  /** Write an Empty patch over the scratch slot after a job found a leftover there. The old patch is kept in a file. */
+  lmClearScratch: () => call<{ cleared: number; kept?: string }>("POST", "/api/levelmatch/scratch/clear", {}),
   lmJob: () => call<LmJobState>("GET", "/api/levelmatch/job"),
   /** End the running job. `keep`: a recording ends and is kept; any other job ends with "stopped". */
   lmStop: (keep = true) => call<{ job: LmJob | null }>("POST", "/api/levelmatch/job/stop", { keep }),

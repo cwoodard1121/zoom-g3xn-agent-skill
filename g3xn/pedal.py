@@ -39,6 +39,15 @@ class PedalError(RuntimeError):
     pass
 
 
+class ScratchTaken(PedalError):
+    """The scratch slot holds a patch g3xn did not put there. slot and name say which; the text is the CLI's."""
+
+    def __init__(self, slot, name):
+        super().__init__("scratch slot %d holds %r, which g3xn did not put there. Pick an Empty slot with "
+                         "--scratch N / Pedal(scratch=N), or clear it first." % (slot, name))
+        self.slot, self.name = slot, name
+
+
 class Pedal:
     def __init__(self, scratch=None, timeout=2.0, device=None, model=None):
         """device: something with connect() -> (inport, outport) to use instead of
@@ -251,8 +260,9 @@ class Pedal:
         self._claim_scratch()
         if self.current() == self.scratch:
             self.select(self.scratch - 1 if self.scratch > 1 else self.scratch + 1)
-        self._remember_scratch(patch.name)
+        self._remember_scratch(pending=patch.name)     # ours while the write runs, even if it fails half way
         self.write(self.scratch, patch)
+        self._remember_scratch(written=patch.name)
         self.select(self.scratch)
 
     def push(self, patch):
@@ -324,7 +334,7 @@ class Pedal:
     def set_name(self, name):
         for i, ch in enumerate(name[:10].ljust(10)):
             self._live(P.TARGET_NAME, i, ord(ch))
-        self._remember_scratch(name[:10].rstrip())
+        self._remember_scratch(live=name[:10].rstrip())
 
     def stomp(self, position, on):
         """Turn the effect at chain position `position` on or off in whatever patch is playing,
@@ -512,17 +522,32 @@ class Pedal:
 
     def _claim_scratch(self):
         """The scratch slot may be overwritten only if it is Empty or still holds
-        the last patch g3xn put there (so a tone saved into it by hand is safe)."""
+        the last patch g3xn put there (so a tone saved into it by hand is safe). That is the
+        name g3xn last wrote, the name it last gave by live edit (autosave keeps it in the
+        slot), or the name of a write that failed half way."""
         state = _load_state(self.state_file)
         name = self.read(self.scratch).name
-        ours = state.get("scratch") == self.scratch and name == state.get("scratch_name")
+        names = {state.get(key) for key in ("scratch_name", "scratch_live", "scratch_pending")} - {None}
+        ours = state.get("scratch") == self.scratch and name in names
         if name != "Empty" and not ours:
-            raise PedalError("scratch slot %d holds %r, which g3xn did not put there. Pick an Empty slot with "
-                             "--scratch N / Pedal(scratch=N), or clear it first." % (self.scratch, name))
+            raise ScratchTaken(self.scratch, name)
 
-    def _remember_scratch(self, name):
+    def _remember_scratch(self, written=None, live=None, pending=None):
+        """Keep the scratch slot's names in the state file. written: the slot now stores this name (the
+        live and pending names go). live: a live edit gave the edit buffer this name; with autosave off
+        the slot keeps the written one. pending: a write of this name starts."""
         state = _load_state(self.state_file)
-        state.update(scratch=self.scratch, scratch_name=name)
+        if state.get("scratch") != self.scratch:
+            state = {k: v for k, v in state.items() if not k.startswith("scratch_")}
+        state["scratch"] = self.scratch
+        if written is not None:
+            state.update(scratch_name=written)
+            state.pop("scratch_live", None)
+            state.pop("scratch_pending", None)
+        if live is not None:
+            state["scratch_live"] = live
+        if pending is not None:
+            state["scratch_pending"] = pending
         _save_state(self.state_file, state)
 
 

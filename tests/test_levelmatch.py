@@ -29,10 +29,15 @@ if HAVE_NUMPY:
 
 FRESH_RIG = {"setup": "swap", "output": "BenQ", "input": "Rocksmith", "playback_gain_db": 0.0, "offset_db": 0.0,
              "delay_ms": None, "baseline_slope": None, "calibrated_at": None, "probed_at": None, "hiz_gain_db": None,
-             "hiz_at": None, "loop_db": None, "dial_at": None, "checks": []}
+             "hiz_at": None, "gain_at": None, "loop_db": None, "dial_at": None, "checks": []}
 ORDER = "save or remove p107 first: slots follow the set order (or send slot)"
 UNKNOWN_DIAL = "recorded at an unknown monitor dial: record it again"
+NOTHING_BACK = "nothing came back from the pedal: check the aux cable, the pedal's output and the monitor dial"
 OTHER_RIG = "a was recorded on the swap rig: record it again, or switch the rig back"
+SCRATCH_TAKEN = ("scratch slot 150 holds 'UTB v2': press Clear the scratch slot (a copy is kept) or pick another "
+                 "scratch slot")
+DIAL_MOVED = ("the monitor dial moved by %+.1f dB since the playback level was set: put it back, or set it again "
+              "(Hi-Z gain, or calibrate with Gain) and record the DIs again")
 METRICS = {"loudness_lufs", "vu_db", "vu_top_db", "peak_db", "peak_raw_db", "crest_db", "clipped", "offset_db",
            "vs_di", "vs_reference_lu", "squash", "delay_ms", "drift_ms", "null_db", "eq_vs_di"}
 
@@ -92,6 +97,45 @@ class StoreTest(unittest.TestCase):
             json.dump(info, f)
 
     # --- the queue ---
+
+    def test_a_stalled_pedal_job_is_cancelled(self):
+        import concurrent.futures
+        from g3xn import levelmatch
+        stuck = concurrent.futures.Future()
+        self.lm.submit = lambda label, fn, touches=(): stuck
+        self.addCleanup(setattr, levelmatch, "PEDAL_SECONDS", levelmatch.PEDAL_SECONDS)
+        levelmatch.PEDAL_SECONDS = 0.1
+        with self.assertRaises(PedalError) as ctx:
+            self.lm._pedal("reading slot 1", lambda pedal: None)
+        self.assertEqual(str(ctx.exception), "the pedal did not finish reading slot 1 within 0.1 s")
+        self.assertTrue(stuck.cancelled())                  # a queued job never runs late and moves the pedal
+
+    def test_a_timed_out_job_never_runs_on_the_real_worker(self):
+        from g3xn import levelmatch
+        self.addCleanup(setattr, levelmatch, "PEDAL_SECONDS", levelmatch.PEDAL_SECONDS)
+        levelmatch.PEDAL_SECONDS = 0.2
+        hold, ran = threading.Event(), []
+        self.addCleanup(hold.set)
+        self.worker.submit("holding the worker", lambda pedal: hold.wait(10))
+        with self.assertRaises(PedalError):
+            self.lm._pedal("selecting slot 2", lambda pedal: ran.append(pedal.select(2)))
+        hold.set()
+        answer = self.worker.submit("reading the slot", lambda pedal: pedal.current()).result(timeout=5)
+        self.assertEqual((ran, answer), ([], 1))            # skipped, and the worker still answers
+
+    def test_a_damaged_session_starts_fresh_and_keeps_the_file(self):
+        for damage in ("{not json", '{"rig": [1, 2], "queue": {}}'):
+            with self.subTest(damage=damage):
+                with open(os.path.join(self.folder, "session.json"), "w") as f:
+                    f.write(damage)
+                state = self.make().state()                 # the daemon still starts
+                self.assertEqual((state["queue"], state["rig"]), ([], FRESH_RIG))
+                kept = glob.glob(os.path.join(self.folder, "session.json.bad-*"))
+                self.assertTrue(kept)
+                with open(sorted(kept)[-1]) as f:
+                    self.assertEqual(f.read(), damage)
+                for path in kept:
+                    os.remove(path)
 
     def test_queue_order_ref_gig_then_rest(self):
         state = self.build()
@@ -378,15 +422,19 @@ class StoreTest(unittest.TestCase):
         self.assertEqual((state["rig"]["setup"], state["cable"]), ("swap", None))
         self.assertEqual([state["rig"][k] for k in ("hiz_gain_db", "hiz_at", "loop_db", "dial_at")], [None] * 4)
         rig = self.lm.session["rig"]
-        rig.update(calibrated_at=1.0, probed_at=1.0, offset_db=3.27)
+        hiz = {"kind": "hiz", "name": "gain", "passed": True, "text": ""}
+        rig.update(calibrated_at=1.0, probed_at=1.0, offset_db=3.27,
+                   checks=[{"kind": "probe", "name": "marker", "passed": True, "text": ""},
+                           {"kind": "calibrate", "name": "marker", "passed": True, "text": ""}, hiz])
         self.lm.set_rig(cable="guitar")
         state = self.lm.set_rig(setup="split")
         self.assertEqual(state["cable"], "split")
         self.assertEqual([state["rig"][k] for k in ("calibrated_at", "probed_at", "offset_db", "playback_gain_db")],
                          [None, None, 0.0, 0.0])
+        self.assertEqual(state["rig"]["checks"], [hiz])        # the other rig's probe and calibrate checks go
         refusals = [({"cable": "aux"}, "app", "the split rig has no cable to move"),
                     ({"playback_gain_db": 3.0}, "app",
-                     "the split rig takes its playback gain from the Hi-Z channel: measure the Hi-Z gain again"),
+                     "the split rig sets its playback gain itself: measure the Hi-Z gain, or calibrate with solve gain"),
                     ({"setup": "swap"}, "claude", "Cameron sets the rig setup on the Levels screen"),
                     ({"setup": "x"}, "app", "the rig setup is swap or split")]
         for body, source, text in refusals:
@@ -404,7 +452,7 @@ class StoreTest(unittest.TestCase):
                          (None, None, -6.0))
         with self.assertRaises(ValueError) as ctx:
             self.lm.set_rig(setup="split", playback_gain_db=3.0)
-        self.assertIn("the split rig takes its playback gain", str(ctx.exception))
+        self.assertIn("the split rig sets its playback gain itself", str(ctx.exception))
         self.assertEqual(self.lm.state()["rig"]["setup"], "swap")
 
         self.build()
@@ -517,6 +565,51 @@ class StoreTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_NUMPY, "level match needs numpy: pip install g3xn[levelmatch]")
+class LineUpTest(unittest.TestCase):
+    """_line_up on a loop whose recorder clock drifts, as the BenQ and the Rocksmith do (about 120 ppm on the
+    real rig). Calibrate's null check needs the take within a fraction of a sample of the DI."""
+
+    def check(self, seconds, ppm, null_under):
+        from g3xn import levelmatch, sound
+        sent, rec = lm_fixtures.drifted_loop(seconds, ppm)
+        take, lag, drift = levelmatch._line_up(sent, rec)
+        self.assertEqual(len(take), len(sent))
+        self.assertAlmostEqual(lag, 79 * 48 + 0.3 * RATE * ppm * 1e-6, delta=0.5)   # sample 0, not the head's middle
+        self.assertAlmostEqual(drift, len(sent) * ppm * 1e-6, delta=1.0)
+        self.assertLess(sound.null_db(sent, take), null_under)
+
+    def test_no_drift_lines_up_exactly(self):
+        self.check(15, 0, -45)
+
+    def test_a_drifting_recorder_still_nulls(self):
+        for ppm in (120, -120, 60):
+            with self.subTest(ppm=ppm):
+                self.check(15, ppm, -25)
+
+    def test_a_short_excerpt_drifts_too(self):
+        self.check(4, 120, -20)
+
+    def test_clipping_counts_on_the_recording_not_the_drift_corrected_take(self):
+        import numpy as np
+        from g3xn import levelmatch, sound
+        sent, rec = lm_fixtures.drifted_loop(15, 120)
+        rec = np.clip(rec * 8, -1.0, 1.0)
+        take, lag, drift = levelmatch._line_up(sent * 8, rec)
+        raw = levelmatch._raw_clipping(rec, lag, len(sent), drift)
+        self.assertEqual(raw["clipped"], sound.clipped(rec))
+        self.assertGreater(raw["clipped"], sound.clipped(take))
+        self.assertEqual(raw["peak_raw_db"], 0.0)
+
+    def test_nothing_back_is_refused(self):
+        import numpy as np
+        from g3xn import levelmatch
+        sent, _ = lm_fixtures.drifted_loop(4, 0)
+        with self.assertRaises(ValueError) as ctx:
+            levelmatch._line_up(sent, np.random.default_rng(2).standard_normal(len(sent) + RATE) * 1e-4)
+        self.assertEqual(str(ctx.exception), NOTHING_BACK)
+
+
+@unittest.skipUnless(HAVE_NUMPY, "level match needs numpy: pip install g3xn[levelmatch]")
 @unittest.skipIf(daemon is None, "pip install g3xn[app] to test the pedal worker")
 class EngineTest(unittest.TestCase):
     """The jobs on a started pedal worker, with sound from SimLoop through the virtual pedal. Each job
@@ -620,6 +713,19 @@ class EngineTest(unittest.TestCase):
 
     def measure(self, pid="p107", **options):
         return self.result(self.lm.measure(pid, **options))
+
+    def test_a_passed_hiz_gain_asks_for_a_new_probe(self):
+        # Rig event D: Probe pressed before the Hi-Z gain. The aux moves after it, so that probe no longer counts.
+        self.hiz = lambda x: x * 2 * self.dial
+        self.guitar = self.guitar / 2
+        self.lm.set_rig(setup="split")
+        self.assertTrue(self.result(self.lm.probe())["passed"])
+        self.aux = "hiz"
+        self.assertTrue(self.result(self.lm.hiz())["passed"])
+        self.assertIsNone(self.rig()["probed_at"])
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.record("x", pid="p107")
+        self.assertEqual(str(ctx.exception), "probe the loop first: the mute is not checked yet")
 
     def split_first(self):
         """The split rig, with the Hi-Z channel at +6 dB: a passing Hi-Z gain, then a passing probe. The guitar
@@ -979,6 +1085,140 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.vp.buffer.chain[0].name, "Gt GEQ 7")
         self.assertFalse(self.vp.buffer.chain[0].enabled)          # the marker is off again
 
+    def test_a_broken_loop_clears_the_last_probe(self):
+        # Rig event E: the monitor knob at 0, then too high. The rig bar must not keep the old pass.
+        import numpy as np
+        self.lm.set_rig(cable="aux")
+        self.assertTrue(self.result(self.lm.probe())["passed"])
+        self.process = lambda x, patch: lm_fixtures.volume_gain(x, patch) * 0.0
+        done = self.finish(self.lm.probe())
+        self.assertEqual(done["error"], NOTHING_BACK)
+        rig = self.rig()
+        self.assertIsNone(rig["probed_at"])
+        self.assertEqual([(c["kind"], c["name"], c["passed"], c["text"]) for c in rig["checks"]],
+                         [("probe", "delay", False, NOTHING_BACK)])
+        self.process = lambda x, patch: np.clip(lm_fixtures.volume_gain(x, patch) * 1000, -1.0, 1.0)
+        probe = self.result(self.lm.probe())
+        self.assertFalse(probe["passed"])
+        self.assertIsNone(self.rig()["probed_at"])                 # Record waits for a probe that passes
+
+    # --- the test tone ---
+
+    def tone(self):
+        """A test tone that ends without an error: its result (LmTone)."""
+        tone = self.result(self.lm.tone())
+        self.assertEqual(set(tone), {"sent_db", "back_db", "gain_db", "noise_db", "hum_db", "clipped", "verdict",
+                                     "passed"})
+        return tone
+
+    def test_a_leftover_on_the_scratch_slot_stops_the_job_until_cleared(self):
+        # Finding A: a patch g3xn did not put on the scratch slot (Cameron saved UTB v2 there by hand).
+        self.vp.slots[150] = Patch.blank("UTB v2").encode()
+        self.lm.set_rig(cable="aux")
+        done = self.finish(self.lm.probe())
+        self.assertEqual(done["error"], SCRATCH_TAKEN)
+        self.assertIn(SCRATCH_TAKEN, [c["text"] for c in self.rig()["checks"]])
+        cleared = self.lm.clear_scratch()
+        self.assertEqual(cleared["cleared"], 150)
+        self.assertEqual(Patch.load(cleared["kept"]).name, "UTB v2")          # write_patch kept the old patch
+        self.assertTrue(cleared["kept"].startswith(self.vp.backup_root))      # the virtual pedal's own folder
+        self.assertEqual(Patch.decode(self.vp.slots[150]).name, "Empty")
+        state = self.lm.state()
+        self.assertIsNone(state["last"])                                      # the error goes with the leftover
+        self.assertNotIn(SCRATCH_TAKEN, [c["text"] for c in state["rig"]["checks"]])
+        self.assertEqual(self.worker.names[150], "Empty")
+        self.assertTrue(self.result(self.lm.probe())["passed"])
+
+    def test_clear_the_scratch_slot_while_the_pedal_sits_on_it(self):
+        self.vp.slots[150] = Patch.blank("UTB v2").encode()
+        self.worker.submit("to 150", lambda pedal: pedal.select(150)).result(10)
+        cleared = self.lm.clear_scratch()
+        self.assertEqual(Patch.load(cleared["kept"]).name, "UTB v2")
+        self.assertEqual(Patch.decode(self.vp.slots[150]).name, "Empty")
+        self.assertEqual(self.worker.submit("where", lambda pedal: pedal.current()).result(10), 150)
+
+    def test_clear_the_scratch_slot_is_refused_while_busy_or_locked(self):
+        self.speed = 1                                            # the tone plays in real time: 2 s
+        job = self.lm.tone()
+        self.wait_doing("playing the test tone")
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.clear_scratch()
+        self.assertEqual(str(ctx.exception), "level match is busy (tone): wait, or stop it first")
+        self.lm.stop(keep=False)
+        self.finish(job)
+
+        def locked(slot):
+            raise PedalError("slot %d holds UTB (Ghost) in HALOWEEN, which is locked for the show" % slot)
+        self.vp.slots[150] = Patch.blank("UTB v2").encode()
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.clear_scratch(check=locked)
+        self.assertTrue(str(ctx.exception).startswith("slot 150 holds UTB"))
+        self.assertEqual(Patch.decode(self.vp.slots[150]).name, "UTB v2")     # nothing written
+        self.assertIsNone(self.lm.busy())
+
+    def test_tone_says_the_loop_works(self):
+        # Rig event E: a check of the loop that needs no cable, no probe and no queue.
+        before = copy.deepcopy(self.rig())
+        self.assertIsNone(self.lm.state()["cable"])
+        job = self.lm.tone()
+        self.assertEqual((job["kind"], job["patch"]), ("tone", None))
+        self.wait_doing("playing the test tone")
+        self.assertNotIn("doing", self.steps("p107").values())     # the tone works on no plan step
+        tone = self.result(job)
+        self.assertEqual(tone["sent_db"], -20.0)
+        self.assertAlmostEqual(tone["gain_db"], 0.0, delta=0.1)
+        self.assertAlmostEqual(tone["back_db"], -20.0, delta=0.1)
+        self.assertEqual((tone["verdict"], tone["passed"]), ("the tone came back at %+.1f dB: the loop works"
+                                                             % tone["gain_db"], True))
+        self.assertLess(tone["noise_db"], -70)
+        self.assertLess(tone["hum_db"], -80)
+        self.assertEqual(self.vp.buffer.chain[0].name, "Gt GEQ 7")  # the DI patch, as the probe plays
+        self.assertEqual(self.rig(), before)                        # no probe, calibrate or check changes
+
+    def test_tone_says_nothing_came_back(self):
+        self.process = self.gain(-200.0)                            # the monitor knob at 0
+        tone = self.tone()
+        self.assertEqual((tone["verdict"], tone["passed"]), ("nothing came back: check the aux cable, the pedal "
+                                                             "output, and that channel's monitor knob", False))
+        self.assertLess(tone["noise_db"], -70)                      # the numbers stay, unlike a failed probe
+        self.assertLess(tone["back_db"], -100)
+        self.assertEqual(self.rig()["checks"], [])
+
+    def test_tone_says_the_loop_is_too_loud(self):
+        import numpy as np
+        self.process = self.gain(19.0)                              # the monitor knob too high
+        tone = self.tone()
+        self.assertAlmostEqual(tone["gain_db"], 19.0, delta=0.1)
+        self.assertEqual((tone["verdict"], tone["passed"]),
+                         ("it came back %+.1f dB louder than sent: turn that channel's monitor knob down to where the "
+                          "loop is near 0 dB" % tone["gain_db"], False))
+        self.process = lambda x, patch: np.clip(lm_fixtures.volume_gain(x, patch) * 100, -1.0, 1.0)
+        tone = self.tone()
+        self.assertGreater(tone["clipped"], 0)
+        self.assertTrue(tone["verdict"].startswith("it came back +"), tone["verdict"])
+
+    def test_tone_says_turn_the_guitar_down(self):
+        self.noise_db = -50.0                                       # the guitar's volume up on the split rig
+        self.lm.set_rig(setup="split")
+        tone = self.tone()
+        self.assertAlmostEqual(tone["noise_db"], -50, delta=1)
+        self.assertEqual((tone["verdict"], tone["passed"]),
+                         ("noise at %.0f dBFS: turn the guitar volume to 0" % tone["noise_db"], False))
+        self.assertEqual((self.vp.buffer.chain, self.vp.buffer.volume), ([], 100))   # the Empty patch at volume 100
+
+    def test_a_gain_past_20_db_is_refused_in_plain_words(self):
+        self.probe_first()
+        self.record("a")
+        self.lm.set_rig(cable="aux")
+        self.process = self.gain(-30.0)                            # a monitor send almost at 0
+        done = self.finish(self.lm.calibrate(clip="a", start_s=0.0, seconds=0.0))
+        self.assertEqual(done["error"], "the return comes back -30 dB from the DI, past the 20 dB the playback "
+                                        "gain makes up: turn that mixer channel up, then try again")
+        rig = self.rig()
+        self.assertEqual((rig["playback_gain_db"], rig["calibrated_at"]), (0.0, None))
+        self.assertEqual([(c["name"], c["passed"]) for c in rig["checks"] if c["kind"] == "calibrate"],
+                         [("level", False)])
+
     def test_calibrate_solves_gain_and_checks_marker(self):
         self.process = self.gain(-1.0)
         self.probe_first()
@@ -1016,6 +1256,59 @@ class EngineTest(unittest.TestCase):
         rig = self.rig()
         self.assertAlmostEqual(rig["playback_gain_db"], 1.0, delta=0.1)
         self.assertAlmostEqual(rig["offset_db"], 3.0, delta=0.1)
+
+    def test_a_failed_gain_solve_keeps_nothing(self):
+        # Rig event E: a monitor send set too high clips the return. The failed solve must not stick.
+        import numpy as np
+        self.probe_first()
+        self.record("a")
+        self.lm.set_rig(cable="aux")
+        self.process = lambda x, patch: np.clip(lm_fixtures.volume_gain(x, patch) * 10 ** (12 / 20), -1.0, 1.0)
+        failed = self.result(self.lm.calibrate(clip="a", start_s=0.0, seconds=0.0))
+        self.assertFalse(failed["passed"])
+        self.assertEqual(failed["solve"], "gain")
+        rig = self.rig()
+        self.assertEqual((rig["playback_gain_db"], rig["offset_db"], rig["calibrated_at"]), (0.0, 0.0, None))
+        self.assertTrue([c for c in rig["checks"] if c["kind"] == "calibrate" and not c["passed"]], rig["checks"])
+        self.assertEqual(self.steps("p107")["calibrate"], "todo")
+        self.process = self.gain(-1.0)
+        again = self.result(self.lm.calibrate(clip="a", start_s=0.0, seconds=0.0))   # no solve named: gain again
+        self.assertEqual(again["solve"], "gain")
+        self.assertTrue(again["passed"], again["checks"])
+        self.assertAlmostEqual(self.rig()["playback_gain_db"], 1.0, delta=0.1)
+
+    def test_a_failed_offset_solve_keeps_the_last_good_numbers(self):
+        self.process = self.gain(-1.0)
+        self.ready()
+        good = self.rig()
+        self.process = lambda x, patch: lm_fixtures.volume_gain(x, patch) * 0.0     # nothing comes back
+        done = self.finish(self.lm.calibrate(clip="a", start_s=0.0, seconds=0.0))
+        self.assertEqual(done["error"], NOTHING_BACK)
+        rig = self.rig()
+        self.assertEqual([rig[k] for k in ("playback_gain_db", "offset_db", "calibrated_at")],
+                         [good[k] for k in ("playback_gain_db", "offset_db", "calibrated_at")])
+        self.assertEqual([(c["name"], c["passed"]) for c in rig["checks"] if c["kind"] == "calibrate"],
+                         [("level", False)])
+        self.assertEqual(self.steps("p107")["calibrate"], "todo")       # Play through waits for a passed calibrate
+
+    def test_a_gain_solve_on_an_offset_clip_keeps_the_scale(self):
+        self.ready()
+        first = self.measure()["measure"]
+        self.dial = 10 ** (-4 / 20)
+        self.result(self.lm.calibrate(clip="a", start_s=0.0, seconds=0.0))      # offset +4
+        self.lm.set_rig(cable="guitar")
+        self.record("b")                                                      # recorded at offset +4
+        self.lm.set_rig(cable="aux")
+        calibration = self.result(self.lm.calibrate(clip="b", start_s=0.0, seconds=0.0, solve="gain"))
+        self.assertTrue(calibration["passed"], calibration["checks"])
+        clips = self.clips()
+        self.assertAlmostEqual(clips["a"]["offset_db"], 0.0, delta=0.01)
+        self.assertAlmostEqual(clips["b"]["offset_db"], 4.0, delta=0.1)
+        self.assertAlmostEqual(self.rig()["offset_db"], 4.0, delta=0.1)
+        self.assertAlmostEqual(self.rig()["playback_gain_db"], 0.0, delta=0.1)
+        second = self.measure()["measure"]
+        self.assertEqual(second["clip"], "b")
+        self.assertAlmostEqual(second["metrics"]["loudness_lufs"], first["metrics"]["loudness_lufs"], delta=0.2)
 
     def test_clip_offset_keeps_levels_across_the_dial(self):
         self.ready()
@@ -1135,6 +1428,48 @@ class EngineTest(unittest.TestCase):
         self.assertNotIn("vs_reference_lu", session)
         self.assertNotIn("loudness_gap_lu", session)
 
+    def test_lost_audio_is_a_problem_and_fails_a_calibrate(self):
+        self.ready()
+
+        def lossy(output, input):
+            loop = self.make_loop(output, input)
+            playrec = loop.playrec
+
+            def losing(*args, **kw):
+                rec = playrec(*args, **kw)
+                loop.dropped = 2
+                return rec
+            loop.playrec = losing
+            return loop
+        self.lm.sound = lossy
+        measure = self.measure()["measure"]
+        self.assertIn("the sound devices lost 2 blocks of audio during the take: measure again", measure["problems"])
+        done = self.finish(self.lm.calibrate(clip="a", start_s=0.0, seconds=0.0))
+        self.assertEqual(done["error"], "the sound devices lost 2 blocks of audio during the take: calibrate again")
+        self.assertEqual(self.steps("p107")["calibrate"], "todo")
+
+    def test_a_stomp_that_never_lands_is_a_problem(self):
+        import concurrent.futures
+        self.guitar = lm_fixtures.synthetic_di(3)
+        self.ready()
+        self.lm.set_patch("p107", stomps=[{"at_s": 1.0, "effect": "AnalogCho", "on": True},
+                                          {"at_s": 2.0, "effect": "AnalogCho", "on": False}])
+        submit = self.lm.submit
+
+        def refusing(label, fn, touches=()):
+            if label != "level match: a stomp":
+                return submit(label, fn, touches)
+            future = concurrent.futures.Future()
+            future.set_exception(RuntimeError("the pedal did not answer"))    # not a PedalError
+            return future
+        self.lm.submit = refusing
+        self.speed = 1
+        measure = self.measure()["measure"]
+        self.assertEqual([s["landed_s"] for s in measure["stomps"]], [None, None])
+        self.assertIn("AnalogCho on at 1.0 s did not land: measure again", measure["problems"])
+        self.assertIn("AnalogCho off at 2.0 s did not land: measure again", measure["problems"])
+        self.assertFalse([p for p in measure["problems"] if p.startswith("the pedal left")], measure["problems"])
+
     def test_switching_patch_mid_measure_skips_stomps(self):
         self.guitar = lm_fixtures.synthetic_di(3)
         self.ready()
@@ -1240,6 +1575,30 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(Patch.load(saved["kept"]).name, "AYGBMG")
         self.assertEqual(self.lm.patch("p107")["status"], "saved")
 
+    def test_a_job_waits_while_a_save_writes(self):
+        self.ready()
+        self.lm.decide("p107", "approve", 1, "", "app")
+        submit, writing, go = self.lm.submit, threading.Event(), threading.Event()
+
+        def slow(label, fn, touches=()):
+            if label.startswith("saving"):
+                writing.set()
+                go.wait(10)
+            return submit(label, fn, touches)
+        self.lm.submit = slow
+        saving = threading.Thread(target=lambda: self.lm.save("p107", slot=2))
+        saving.start()
+        self.addCleanup(saving.join)
+        self.addCleanup(go.set)
+        writing.wait(10)
+        self.assertEqual(self.lm.busy(), "save")
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.probe()
+        self.assertEqual(str(ctx.exception), "level match is busy (save): wait, or stop it first")
+        go.set()
+        saving.join(10)
+        self.assertIsNone(self.lm.busy())
+
     def test_stop_ends_a_job(self):
         self.ready()
         self.speed, self.guitar = 1, lm_fixtures.synthetic_di(30)
@@ -1300,14 +1659,16 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(str(ctx.exception), "probe the loop first: the mute is not checked yet")
         probe = self.result(self.lm.probe())                        # the split rig has no cable to say
         self.assertTrue(probe["passed"], probe["checks"])
-        for call in (lambda: self.lm.record("x", pid="p107"), self.lm.calibrate):
+        # Rig event C: no Hi-Z gain yet. An offset solve waits for the playback level, and a calibrate by gain
+        # waits only for a take: Record needs no Hi-Z gain, because the take comes first.
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.calibrate(solve="offset")
+        self.assertEqual(str(ctx.exception), "set the playback level first: measure the Hi-Z gain, or calibrate "
+                                             "with solve gain")
+        for call in (self.lm.calibrate, lambda: self.lm.calibrate(solve="gain")):
             with self.assertRaises(PedalError) as ctx:
                 call()
-            self.assertEqual(str(ctx.exception), "measure the Hi-Z gain first")
-        with self.assertRaises(ValueError) as ctx:
-            self.lm.calibrate(solve="gain")
-        self.assertEqual(str(ctx.exception),
-                         "the split rig takes its playback gain from the Hi-Z channel: use solve offset")
+            self.assertEqual(str(ctx.exception), "record a DI on the split rig first: calibrate plays one")
         with self.assertRaises(PedalError) as ctx:
             self.lm.listen("p107")
         self.assertEqual(str(ctx.exception), "Listen needs the guitar in the pedal: switch the rig to one cable")
@@ -1353,6 +1714,7 @@ class EngineTest(unittest.TestCase):
         self.assertIsNotNone(rig["hiz_at"])
         self.assertEqual([rig[k] for k in ("calibrated_at", "loop_db", "dial_at")], [None] * 3)
         self.assertEqual([c for c in rig["checks"] if c["kind"] == "hiz"], hiz["checks"])
+        self.assertEqual(self.vp.buffer.volume, 100)                # the Empty patch is back at volume 100
 
     def test_hiz_with_the_aux_in_the_pedal_fails(self):
         self.hiz = lambda x: x * 2 * self.dial
@@ -1362,6 +1724,7 @@ class EngineTest(unittest.TestCase):
                                         "channel, not the pedal")
         self.assertIsNone(done["result"])
         self.assertIsNone(self.rig()["hiz_at"])
+        self.assertEqual(self.vp.buffer.volume, 100)
 
     def test_hiz_gain_differs_by_level_fails(self):
         import numpy as np
@@ -1404,6 +1767,7 @@ class EngineTest(unittest.TestCase):
                          [{"at_s": m["at_s"], "effect": m["effect"], "on": m["on"]} for m in clip["marks"]])
         levels = [e for e in self.events if e["kind"] == "level"]
         self.assertEqual([m["effect"] for m in levels[-1]["marks"]], ["AnalogCho", "Comp"])
+        self.assertEqual(self.vp.buffer.volume, 106)                # AYGBMG at its own volume again
 
     def test_clip_from_the_other_rig_is_refused(self):
         self.ready(pid="ref")
@@ -1456,6 +1820,86 @@ class EngineTest(unittest.TestCase):
         measure = self.measure()["measure"]
         self.assertAlmostEqual(measure["metrics"]["vs_di"]["level_db"], 6.0, delta=0.2)
 
+    def split_by_gain(self):
+        """Cameron's split rig (rig event C), with no Hi-Z gain step: the Hi-Z channel and the pedal channel both
+        at +6 dB. A passing probe, a take for p107, then a passing calibrate that solves the gain. Returns it. The
+        guitar plays 12 dB softer, so the first gain pass at 0 dB does not clip on the +6 dB pedal channel."""
+        self.hiz = lambda x: x * 2 * self.dial
+        self.guitar = self.guitar / 4
+        self.process = self.gain(6.0)
+        self.lm.set_rig(setup="split")
+        probe = self.result(self.lm.probe())
+        self.assertTrue(probe["passed"], probe["checks"])
+        self.record("b")
+        calibration = self.result(self.lm.calibrate())
+        self.assertTrue(calibration["passed"], calibration["checks"])
+        return calibration
+
+    def test_split_calibrate_by_gain_stands_in_for_the_hiz_gain(self):
+        calibration = self.split_by_gain()
+        self.assertEqual((calibration["solve"], calibration["marker_db"]), ("gain", None))
+        self.assertEqual([c["name"] for c in calibration["checks"]], ["level", "clipping", "response", "null"])
+        self.assertAlmostEqual(calibration["playback_gain_db"], -6.0, delta=0.1)
+        self.assertEqual(calibration["offset_db"], 0.0)
+        rig = self.rig()
+        self.assertIsNone(rig["hiz_at"])
+        self.assertIsNotNone(rig["gain_at"])
+        self.assertAlmostEqual(rig["playback_gain_db"], -6.0, delta=0.1)
+        self.assertAlmostEqual(rig["loop_db"], 6.0, delta=0.1)
+        self.assertEqual(self.steps("p107")["calibrate"], "done")
+        measure = self.measure()["measure"]                         # v1 is AYGBMG at volume 106
+        self.assertAlmostEqual(measure["metrics"]["vs_di"]["level_db"], 6.0, delta=0.2)
+        self.record("c", pid="p106")                                # Record needs the probe only
+        again = self.result(self.lm.calibrate(clip="c"))            # then the offset by default, with its dial check
+        self.assertTrue(again["passed"], again["checks"])
+        self.assertEqual(again["solve"], "offset")
+        self.assertIn("dial", [c["name"] for c in again["checks"]])
+        self.aux = "hiz"                                            # a Hi-Z gain takes over the playback level
+        self.assertTrue(self.result(self.lm.hiz())["passed"])
+        self.assertEqual([self.rig()[k] for k in ("gain_at", "calibrated_at")], [None, None])
+        self.assertAlmostEqual(self.rig()["playback_gain_db"], -6.02, delta=0.1)
+
+    def test_split_gain_solve_steps_down_when_its_first_pass_clips(self):
+        # Both channels at +12 dB. The take already carries the Hi-Z boost, so playing it at 0 dB through the
+        # pedal channel boosts it twice and clips. The solve plays the first pass again 12 dB lower.
+        self.hiz = lambda x: x * 4 * self.dial
+        self.guitar = self.guitar / 4
+        self.process = self.gain(12.0)
+        self.lm.set_rig(setup="split")
+        self.assertTrue(self.result(self.lm.probe())["passed"])
+        self.record("b")
+        calibration = self.result(self.lm.calibrate())
+        self.assertTrue(calibration["passed"], calibration["checks"])
+        self.assertAlmostEqual(calibration["playback_gain_db"], -12.0, delta=0.1)
+        self.assertIsNotNone(self.rig()["gain_at"])
+
+    def test_split_gain_solve_again_after_the_knob_moves(self):
+        self.split_by_gain()
+        self.dial = 10 ** (-3 / 20)                                 # a monitor knob moves
+        failed = self.result(self.lm.calibrate())
+        self.assertEqual([(c["passed"], c["text"]) for c in failed["checks"] if c["name"] == "dial"],
+                         [(False, DIAL_MOVED % -3.0)])
+        self.assertIsNone(self.rig()["calibrated_at"])
+        solved = self.result(self.lm.calibrate(solve="gain"))       # no dial check: the gain solve sets the level again
+        self.assertTrue(solved["passed"], solved["checks"])
+        self.assertNotIn("dial", [c["name"] for c in solved["checks"]])
+        rig = self.rig()
+        self.assertAlmostEqual(rig["playback_gain_db"], -3.0, delta=0.1)
+        self.assertAlmostEqual(rig["loop_db"], 3.0, delta=0.1)
+        self.assertIsNotNone(rig["calibrated_at"])
+        self.assertIn(UNKNOWN_DIAL, self.clips()["b"]["problems"])  # taken at the old dial
+        self.assertTrue(self.result(self.lm.probe())["passed"])     # the dial check reads the new loop gain
+
+    def test_setup_change_forgets_the_gain_solve(self):
+        self.split_by_gain()
+        self.lm.set_rig(setup="swap")
+        self.lm.set_rig(setup="split")
+        rig = self.rig()
+        self.assertEqual([rig[k] for k in ("gain_at", "calibrated_at")], [None, None])
+        with self.assertRaises(PedalError) as ctx:
+            self.lm.calibrate(solve="offset")
+        self.assertTrue(str(ctx.exception).startswith("set the playback level first"))
+
     def test_dial_move_fails_the_dial_check(self):
         self.split_first()
         self.record("b")
@@ -1464,8 +1908,7 @@ class EngineTest(unittest.TestCase):
         self.record("c", pid="p106")                                # the probe still stands
         calibration = self.result(self.lm.calibrate(clip="c"))
         self.assertEqual([(c["passed"], c["text"]) for c in calibration["checks"] if c["name"] == "dial"],
-                         [(False, "the monitor dial moved by -3.0 dB since the Hi-Z gain: put it back, or measure the "
-                                  "Hi-Z gain again and record the DIs again")])
+                         [(False, DIAL_MOVED % -3.0)])
         self.assertEqual([self.rig()[k] for k in ("calibrated_at", "probed_at")], [None, None])
         clips = self.clips()
         self.assertIn(UNKNOWN_DIAL, clips["c"]["problems"])

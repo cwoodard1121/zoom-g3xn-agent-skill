@@ -69,14 +69,15 @@ class FakeStream:
         self.line = np.concatenate([self.line, data[:, 0]])
         if self.sd.on_write:
             self.sd.on_write(len(self.written))
-        return False
+        return len(self.written) in self.sd.underflows
 
     def read(self, frames):
         assert self.active and frames == BLOCK, frames
         out = np.zeros((frames, self.inputs), "float32")
         got, self.line = self.line[:frames], self.line[frames:]
         out[:len(got), 0] = got
-        return out, False
+        self.reads = getattr(self, "reads", 0) + 1
+        return out, self.reads in self.sd.overflows
 
 
 class FakeSd:
@@ -95,6 +96,7 @@ class FakeSd:
         self.streams = []
         self.on_write = None
         self.fail = ""
+        self.overflows, self.underflows = set(), set()     # the reads and writes (1-based) that lose audio
 
     def query_hostapis(self, index=None):
         apis = ({"name": "MME"}, {"name": "Windows WASAPI"})
@@ -338,6 +340,19 @@ class AudioTest(unittest.TestCase):
         self.assertAlmostEqual(delay, LOOP_DELAY, delta=1)
         self.assertAlmostEqual(gain, 0.0, delta=0.05)
         self.assertEqual(self.sd.streams[0].device, (4, 3))
+
+    def test_soundcard_counts_lost_blocks(self):
+        # The duplex stream spans two sound cards with their own clocks. A lost block leaves a step in the take.
+        card = audio.SoundCard("BenQ", "Rocksmith")
+        self.assertEqual(card.dropped, 0)
+        card.playrec(self.noise(RATE, -20))
+        self.assertEqual(card.dropped, 0)
+        self.sd.overflows, self.sd.underflows = {3, 9}, {5}
+        card.playrec(self.noise(RATE, -20))
+        self.assertEqual(card.dropped, 3)
+        self.sd.overflows, self.sd.underflows = set(), set()
+        card.playrec(self.noise(RATE, -20))
+        self.assertEqual(card.dropped, 0)                       # each playrec counts its own
 
     def test_soundcard_writes_nothing_on_the_right(self):
         audio.SoundCard("BenQ", "Rocksmith").playrec(self.noise(RATE, -20))

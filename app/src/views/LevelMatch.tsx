@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import type {
-  Backup, LevelMatch as LmState, LmCalibration, LmCheck, LmClip, LmHiz, LmJobKind, LmListen, LmProbe, LmVersion,
+  Backup, LevelMatch as LmState, LmCalibration, LmCheck, LmClip, LmHiz, LmJobKind, LmListen, LmProbe, LmTone, LmVersion,
 } from "../api";
 import { LevelPatch, STATUS } from "../components/LevelPatch";
 import { LevelRig, signed } from "../components/LevelRig";
@@ -217,6 +217,10 @@ function doneToast(kind: LmJobKind, result: unknown): { text: string; error: boo
     case "probe": {
       const p = result as LmProbe;
       return p.passed ? ok("Probe passed.") : failed("Probe", p.checks);
+    }
+    case "tone": {
+      const t = result as LmTone;
+      return { text: `Test tone: ${t.verdict}.`, error: !t.passed };
     }
     case "hiz": {
       const h = result as LmHiz;

@@ -30,7 +30,7 @@ if HAVE_NUMPY:
 LM = "/api/levelmatch"
 NO_APP = "level match runs inside the g3xn app: start it (g3xn-app or g3xn-daemon) and try again"
 TOOLS = ("level_match_status", "level_match_setup", "level_match_patch", "level_match_check", "level_match_hiz",
-         "level_match_record", "level_match_listen", "level_match_measure", "level_match_note",
+         "level_match_tone", "level_match_record", "level_match_listen", "level_match_measure", "level_match_note",
          "level_match_decisions", "level_match_decide", "level_match_save", "level_match_job")
 
 
@@ -132,6 +132,14 @@ class ToolsTest(AsCameron, unittest.TestCase):
         for path in measure["plots"].values():
             self.assertTrue(os.path.isfile(path), path)
 
+    def test_tone_waits_and_returns_the_verdict(self):
+        tone = mcp_server.level_match_tone()
+        self.assertTrue(tone["passed"], tone)
+        self.assertEqual(tone["verdict"], "the tone came back at %+.1f dB: the loop works" % tone["gain_db"])
+        job = mcp_server.level_match_tone(wait=False)
+        self.assertEqual(job["kind"], "tone")
+        mcp_server.level_match_job(wait=True)
+
     def test_note_shows_on_the_patch(self):
         self.setup_queue()
         text = "Jet's rhythm tone is a cranked AC30, light comp"
@@ -209,8 +217,8 @@ class SplitToolsTest(AsCameron, unittest.TestCase):
         state = mcp_server.level_match_status()
         self.assertEqual((state["rig"]["setup"], state["cable"]), ("split", "split"))
         self.assertEqual(mcp_server.level_match_setup(playback_gain_db=3),
-                         {"error": "the split rig takes its playback gain from the Hi-Z channel: "
-                                   "measure the Hi-Z gain again"})
+                         {"error": "the split rig sets its playback gain itself: measure the Hi-Z gain, or "
+                                   "calibrate with solve gain"})
         for name in TOOLS:
             self.assertFalse({"setup", "cable"} & set(inspect.signature(getattr(mcp_server, name)).parameters), name)
 
