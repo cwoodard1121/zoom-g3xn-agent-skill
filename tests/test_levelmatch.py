@@ -537,6 +537,46 @@ class StoreTest(unittest.TestCase):
             f.write("{not json")                                             # a damaged .json is worked out again
         self.assertEqual(self.make().state()["clips"], clips)
 
+    def test_audio_files_come_from_the_records_and_stay_in_the_folder(self):
+        """The players' files: found through the patch, its version or listen and its clip, never from a
+        path given by the caller, and only inside takes/ and di/."""
+        self.build()
+        take, heard, di = (os.path.join(self.folder, *parts) for parts in
+                           (("takes", "p107", "v1.wav"), ("takes", "p107", "listen-1.wav"), ("di", "a.wav")))
+        for path in (take, heard, di):
+            audio.write_wav(path, lm_fixtures.synthetic_di(0.1))
+        p = self.lm._find("p107")
+        p["versions"][0]["measure"] = dict(stub_measure("a", -20.0), take=take)
+        p["listens"].append({"n": 1, "version": 1, "seconds": 0.1, "measured_at": 1.0, "take": heard})
+        p["clip"] = "a"
+        same = lambda a, b: self.assertEqual(os.path.normcase(os.path.realpath(a)), os.path.normcase(b))
+        same(take, self.lm.take_file("p107", version=1))
+        same(heard, self.lm.take_file("p107", listen=1))
+        same(di, self.lm.di_file("p107"))
+
+        def missing(call, text):
+            with self.assertRaises(levelmatch.NoAudio) as caught:
+                call()
+            self.assertEqual(str(caught.exception), text)
+
+        outside = os.path.join(lm_fixtures.temp_folder(self), "v1.wav")
+        audio.write_wav(outside, lm_fixtures.synthetic_di(0.1))
+        p["versions"][0]["measure"]["take"] = outside
+        missing(lambda: self.lm.take_file("p107", version=1), "the take of p107 v1 is not in the level match folder")
+        p["versions"][0]["measure"]["take"] = di                   # in the folder, but a DI is not a take
+        missing(lambda: self.lm.take_file("p107", version=1), "the take of p107 v1 is not in the level match folder")
+        p["clip"] = "../../a"
+        missing(lambda: self.lm.di_file("p107"), "there's no DI called '../../a'")
+        missing(lambda: self.lm.take_file("nope", version=1), "no patch 'nope' in the walk-through")
+        missing(lambda: self.lm.take_file("p107", version=7), "p107 has no version 7")
+        missing(lambda: self.lm.take_file("p107", listen=2), "p107 has no listen 2")
+        missing(lambda: self.lm.take_file("p106", version=1), "p106 v1 has no take yet: play it through first")
+        missing(lambda: self.lm.di_file("p106"), "p106 has no DI yet: record one with the guitar in")
+        p["clip"] = "gone"
+        missing(lambda: self.lm.di_file("p107"), "there's no DI called 'gone'")
+        os.remove(heard)
+        missing(lambda: self.lm.take_file("p107", listen=1), "the take of p107 listen 1 is gone from the disk")
+
     def test_unavailable_without_sound_or_on_bass(self):
         state = self.lm.state()
         self.assertFalse(state["available"])

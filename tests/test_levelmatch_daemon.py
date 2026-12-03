@@ -6,8 +6,11 @@ import pin_mode  # noqa: F401  (G3Xn mode for these tests)
 import contextlib
 import importlib.util
 import json
+import os
 import time
 import unittest
+import urllib.error
+import urllib.request
 
 import lm_fixtures
 from lm_fixtures import GIG
@@ -32,15 +35,26 @@ METRICS = {"loudness_lufs", "vu_db", "vu_top_db", "peak_db", "peak_raw_db", "cre
 LEVEL = {"db", "peak_db", "recording", "seconds", "marks"}
 
 
-def lm_daemon(owner, vp, sound=None):
+def lm_daemon(owner, vp, sound=None, **options):
     """A daemon on the virtual pedal vp, with level match in a temporary folder and sound from
     sound(output, input) (None: no sound). It stops when owner, a test or a test class, ends.
     Returns its URL."""
     folder = lm_fixtures.temp_folder(owner)
     url, stop = start_daemon(vp, levelmatch_folder=folder, sound=sound,
-                             footswitches=Footswitches(list_inputs=lambda: []))
+                             footswitches=Footswitches(list_inputs=lambda: []), **options)
     (owner.addClassCleanup if isinstance(owner, type) else owner.addCleanup)(stop)
     return url
+
+
+def fetch(url, headers=None):
+    """(status, body bytes, headers) of a GET, for answers that are errors too. For the audio routes,
+    whose answers are WAV bytes and not JSON."""
+    req = urllib.request.Request(url, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, r.read(), r.headers
+    except urllib.error.HTTPError as err:
+        return err.code, err.read(), err.headers
 
 
 def build_queue(url, backup):
@@ -305,6 +319,42 @@ class RoutesTest(Calls, unittest.TestCase):
         self.refused("GET", LM + "/patches/p107/wave?columns=50", None, 400, "columns is 100 to 4000")
         self.refused("GET", LM + "/patches/p106/spectrum?versions=1", None, 400, "p106 v1 has no measure yet")
         self.refused("GET", LM + "/patches/p107/spectrum?versions=one", None, 400, "versions is")
+
+    def test_take_and_di_audio(self):
+        """A version's take and the patch's DI come back as WAV, with Range for a phone's player, and
+        every missing one is a 404 in plain words."""
+        self.build()
+        self.ready()
+        version = self.measure()
+        folder = self.ok("GET", LM)["folder"]
+        take_url = self.url + LM + "/patches/p107/versions/1/take"
+        di_url = self.url + LM + "/patches/p107/di"
+        for url, path in ((take_url, version["measure"]["take"]), (di_url, os.path.join(folder, "di", "a.wav"))):
+            with open(path, "rb") as f:
+                data = f.read()
+            status, body, headers = fetch(url)
+            self.assertEqual((status, body[:4], len(body)), (200, b"RIFF", len(data)))
+            self.assertEqual((headers["Content-Type"], headers["Cache-Control"], headers["Accept-Ranges"]),
+                             ("audio/wav", "no-store", "bytes"))
+            status, body, headers = fetch(url, {"Range": "bytes=0-1"})
+            self.assertEqual((status, body, headers["Content-Range"]), (206, b"RI", "bytes 0-1/%d" % len(data)))
+            status, body, headers = fetch(url, {"Range": "bytes=100-199"})
+            self.assertEqual((status, body, headers["Content-Range"]),
+                             (206, data[100:200], "bytes 100-199/%d" % len(data)))
+            self.assertEqual(headers["Cache-Control"], "no-store")
+
+        def missing(path, text):
+            status, body, _ = fetch(self.url + LM + path)
+            self.assertEqual((status, json.loads(body)["error"]), (404, text))
+
+        missing("/patches/p999/versions/1/take", "no patch 'p999' in the walk-through")
+        missing("/patches/p999/di", "no patch 'p999' in the walk-through")
+        missing("/patches/p107/versions/9/take", "p107 has no version 9")
+        missing("/patches/p106/versions/1/take", "p106 v1 has no take yet: play it through first")
+        missing("/patches/p107/listens/1/take", "p107 has no listen 1")
+        missing("/patches/p106/di", "p106 has no DI yet: record one with the guitar in")
+        os.remove(version["measure"]["take"])
+        missing("/patches/p107/versions/1/take", "the take of p107 v1 is gone from the disk")
 
     def test_notes_decisions_save(self):
         self.build()
@@ -579,6 +629,40 @@ class SplitRoutesTest(Calls, unittest.TestCase):
         stomps = self.measure()["measure"]["stomps"]
         self.assertEqual([(s["effect"], s["on"]) for s in stomps], [("AnalogCho", True)])
         self.assertIsNotNone(stomps[0]["landed_s"])
+
+
+@unittest.skipUnless(HAVE_NUMPY, "level match needs numpy: pip install g3xn[levelmatch]")
+@unittest.skipIf(start_in_thread is None, "pip install g3xn[app] to test the daemon")
+class PhoneAudioTest(Calls, unittest.TestCase):
+    """The takes and DIs through the phone remote, which listens on 127.0.0.1 here: a paired phone's
+    cookie plays them, with Range, and a phone with no cookie gets nothing."""
+
+    def setUp(self):
+        from g3xn.remote import Remote
+        from g3xn.daemon import free_port
+        lm_fixtures.use_fake_sd(self)
+        self.backup = lm_fixtures.backup_folder(self)
+        self.vp = lm_fixtures.utb_pedal()
+        port = free_port()
+        self.url = lm_daemon(self, self.vp, self.make_loop, remote=Remote(port=port, host="127.0.0.1"))
+        self.phone = "http://127.0.0.1:%d" % port
+
+    def make_loop(self, output, input):
+        return SimLoop(self.vp, process=lm_fixtures.volume_gain, speed=8)
+
+    def test_a_paired_phone_plays_takes_and_dis(self):
+        build_queue(self.url, self.backup)
+        self.ready()
+        self.measure()
+        code = self.ok("POST", "/api/remote", {"on": True})["code"]
+        self.addCleanup(self.call, "POST", "/api/remote", {"on": False})
+        status, _, headers = request(self.phone + "/api/pair", "POST", {"code": code, "name": "Test phone"})
+        self.assertEqual(status, 200)
+        cookie = {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
+        for path in ("/patches/p107/versions/1/take", "/patches/p107/di"):
+            self.assertEqual(fetch(self.phone + LM + path, {"Range": "bytes=0-3"})[0], 401)
+            status, body, headers = fetch(self.phone + LM + path, dict(cookie, Range="bytes=0-3"))
+            self.assertEqual((status, body, headers["Content-Type"]), (206, b"RIFF", "audio/wav"))
 
 
 if __name__ == "__main__":

@@ -131,6 +131,7 @@ NO_CLIP_HERE = "record a DI on the %s rig first: calibrate plays one"
 OTHER_RIG = "%s was recorded on the %s rig: record it again, or switch the rig back"
 CLIPPED_DI = "%s clipped while it was recorded: record it again"
 NO_MEASURE = "%s v%d has no measure yet"
+NO_TAKE = "%s v%d has no take yet: play it through first"
 BAD_NAME = "a DI name is lowercase letters, digits and dashes, up to 60"
 NAME_TAKEN = "there's already a DI called %r: pick another name, or send replace=true"
 ONE_SOURCE = "give one of version, from_version or tone"
@@ -171,6 +172,10 @@ GAIN_RANGE = ("%s comes back %+.0f dB from the DI, past the 20 dB the playback g
               "channel %s, then try again")
 
 log = logging.getLogger("g3xn.levelmatch")
+
+
+class NoAudio(Exception):
+    """A take or DI the Levels screen asks to play is not there: the daemon answers 404 with this text."""
 
 
 def fresh_rig():
@@ -302,6 +307,55 @@ class LevelMatch:
                           if start_s <= m["at_s"] <= start_s + seconds],
                 "stomps": [dict(s, **{k: _r2(s[k] - start_s) for k in ("at_s", "landed_s") if s.get(k) is not None})
                            for s in inside]}
+
+    def take_file(self, pid, version=None, listen=None):
+        """The WAV of a version's measured take, or with listen, of that listen's take, for the screen's
+        players. The path comes from the patch's own record and must sit in takes/: NoAudio otherwise, or
+        when there is no such patch, version, take or file."""
+        with self._lock:
+            try:
+                p = self._find(pid)
+                if listen is not None:
+                    heard = next((x for x in p["listens"] if x["n"] == listen), None)
+                    if heard is None:
+                        raise ValueError("%s has no listen %d" % (pid, listen))
+                    path, what = heard["take"], "%s listen %d" % (pid, listen)
+                else:
+                    m = self._version(p, version)["measure"]
+                    if m is None or not m.get("take"):
+                        raise ValueError(NO_TAKE % (pid, version))
+                    path, what = m["take"], "%s v%d" % (pid, version)
+            except ValueError as err:
+                raise NoAudio(str(err)) from None
+        return self._audio_in("takes", path, "the take of " + what)
+
+    def di_file(self, pid):
+        """The WAV of the patch's DI clip, the whole clip, for the screen's players: NoAudio when there is
+        no such patch, the patch has no DI, or di/ has no such clip."""
+        with self._lock:
+            try:
+                clip = self._find(pid)["clip"]
+            except ValueError as err:
+                raise NoAudio(str(err)) from None
+        if clip is None:
+            raise NoAudio(NO_DI % pid)
+        if not CLIP_NAME.match(clip) or not os.path.isfile(self._path("di", clip + ".wav")):
+            raise NoAudio("there's no DI called %r" % clip)
+        return self._audio_in("di", self._path("di", clip + ".wav"), "the DI " + clip)
+
+    def _audio_in(self, part, path, what):
+        """path, resolved, when it is a file inside the session's folder `part`: NoAudio otherwise."""
+        real = os.path.realpath(path)
+        inside, seen = (os.path.normcase(x) for x in (os.path.realpath(self._path(part)), real))
+        try:
+            within = os.path.commonpath([inside, seen]) == inside and seen != inside
+        except ValueError:                             # another drive
+            within = False
+        if not within:
+            raise NoAudio("%s is not in the level match folder" % what)
+        if not os.path.isfile(real):
+            raise NoAudio("%s is gone from the disk" % what)
+        return real
 
     def spectrum(self, pid, versions=None):
         """LmSpectrum: the DI, each version named (default: every measured one) and the reference, each shifted
