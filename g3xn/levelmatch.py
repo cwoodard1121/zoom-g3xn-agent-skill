@@ -135,6 +135,7 @@ NO_BASELINE = "calibrate first: there is no Empty baseline for the squash"
 LATE = "%s %s landed %.2f s late"
 CHANGED_TAKE = "the scratch slot changed during the take: measure again"
 MISSED = "%s %s at %.1f s did not land: measure again"
+DROPPED = "the sound devices lost %d blocks of audio during the take: %s again"
 GAIN_RANGE = ("%s comes back %+.0f dB from the DI, past the 20 dB the playback gain makes up: turn that mixer "
               "channel %s, then try again")
 
@@ -844,6 +845,7 @@ class LevelMatch:
         try:
             if solve == "gain":
                 rec = self._play(job, loop, sent, "playing %s to solve the gain" % name)[0]
+                _whole(loop, "calibrate")
                 clipped += sound.clipped(rec)
                 gain = _r2(gain + c - (sound.rms_db(_line_up(sent, rec)[0]) - sound.rms_db(di)))
                 _gain_in_range(gain - clip["offset_db"], "the return")
@@ -851,6 +853,7 @@ class LevelMatch:
             half = len(di) / RATE / 2
             rec, landed, _ = self._play(job, loop, sent, "playing %s through the %s" % (
                 name, "pedal channel" if split else "DI patch"), [] if split else [(half, 0, True)])
+            _whole(loop, "calibrate")
         finally:
             if not split:
                 self._marker(False)
@@ -971,6 +974,7 @@ class LevelMatch:
                     job, loop, sent, "playing %s through the pedal" % label,
                     [(s["at_s"] - start_s, service.effect_in(patch.chain, s["effect"]).position, s["on"])
                      for s in played])
+                dropped = getattr(loop, "dropped", 0)
             slot, buffer = self._pedal("level match: reading the scratch slot",
                                        lambda pedal: (pedal.current(), pedal.edit_buffer()))
         finally:
@@ -990,6 +994,8 @@ class LevelMatch:
         problems = []
         if levels["clipped"]:
             problems.append(TAKE_CLIPPED % levels["clipped"])
+        if dropped:
+            problems.append(DROPPED % (dropped, "measure"))
         if squash and squash["vs_empty"] > HEAVY_SQUASH:
             problems.append(HEAVY % squash["vs_empty"])
         if rig["baseline_slope"] is None:
@@ -1795,6 +1801,13 @@ def _gained(x, gain_db):
     if peak > audio.HOT:
         raise ValueError(audio.TOO_HOT % (20 * np.log10(peak)))
     return y
+
+
+def _whole(loop, kind):
+    """The take the loop just played and recorded lost no audio: ValueError when the sound devices dropped blocks,
+    because a lost block leaves a step in the take that reads as drift."""
+    if getattr(loop, "dropped", 0):
+        raise ValueError(DROPPED % (loop.dropped, kind))
 
 
 def _gain_in_range(gain_db, what):

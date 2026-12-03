@@ -1085,6 +1085,26 @@ class EngineTest(unittest.TestCase):
         self.assertNotIn("vs_reference_lu", session)
         self.assertNotIn("loudness_gap_lu", session)
 
+    def test_lost_audio_is_a_problem_and_fails_a_calibrate(self):
+        self.ready()
+
+        def lossy(output, input):
+            loop = self.make_loop(output, input)
+            playrec = loop.playrec
+
+            def losing(*args, **kw):
+                rec = playrec(*args, **kw)
+                loop.dropped = 2
+                return rec
+            loop.playrec = losing
+            return loop
+        self.lm.sound = lossy
+        measure = self.measure()["measure"]
+        self.assertIn("the sound devices lost 2 blocks of audio during the take: measure again", measure["problems"])
+        done = self.finish(self.lm.calibrate(clip="a", start_s=0.0, seconds=0.0))
+        self.assertEqual(done["error"], "the sound devices lost 2 blocks of audio during the take: calibrate again")
+        self.assertEqual(self.steps("p107")["calibrate"], "todo")
+
     def test_a_stomp_that_never_lands_is_a_problem(self):
         import concurrent.futures
         self.guitar = lm_fixtures.synthetic_di(3)

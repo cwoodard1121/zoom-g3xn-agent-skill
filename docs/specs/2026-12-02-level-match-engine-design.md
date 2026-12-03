@@ -273,6 +273,7 @@ A version's `problems` names what Cameron or Claude needs to act on:
 6. The pedal left the scratch slot during the take: `"the pedal left the scratch slot at %.1f s"`.
 7. The scratch slot did not match the version when the take ended: `"the scratch slot changed during the take: measure again"`.
 8. A stomp never landed while the pedal stayed on the scratch slot (a missed reply, a stalled worker): `"AnalogCho on at 30.0 s did not land: measure again"`, one per stomp.
+9. The sound devices lost blocks during the take (an overflow or an underflow of the duplex stream): `"the sound devices lost %d blocks of audio during the take: measure again"`. `SoundCard.dropped` counts them for each `playrec`. A calibrate with lost blocks fails with the same text, ending "calibrate again", and stores nothing.
 
 A version is matched when `vs_reference_lu` is within ±1 LU.
 
