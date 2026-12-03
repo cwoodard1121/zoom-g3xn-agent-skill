@@ -15,7 +15,8 @@ edits into the selected slot, a stored write to the selected slot is lost
 to the edit buffer, settings edits are confirmed with a 64 03 01 echo.
 
 What it doesn't do: the effect file system (lists no files), sound, and
-knob turns made on the pedal itself (call `turn_knob` to fake one).
+knob turns or effect footswitches on the pedal itself (call `turn_knob` or
+`press` to fake one).
 """
 import collections
 import glob
@@ -83,6 +84,17 @@ class VirtualPedal:
         """Fake a knob turned on the pedal: changes the sound and reports it like the pedal does."""
         self._apply_edit(position, P.PARAM_FIRST_KNOB + knob, value)
         self._reply(P.msg(P.EDIT, P.EDIT_PARAM, 1, position, P.PARAM_FIRST_KNOB + knob, P.u35(value)))
+
+    def press(self, position, echo=False):
+        """Fake an effect footswitch: flip the on/off of the effect at raw chain position `position`.
+        A footswitch works whatever `live_edits_work` says, and autosave keeps it. The real pedal
+        does not always report one, so the edit echo goes out only with echo=True."""
+        slot = self.buffer.slots[position]
+        slot.enabled = not slot.enabled
+        if self.autosave:
+            self.slots[self.current] = self.buffer.encode()
+        if echo:
+            self._reply(P.msg(P.EDIT, P.EDIT_PARAM, 1, position, P.PARAM_ON_OFF, P.u35(int(slot.enabled))))
 
     def stomp(self, location):
         """Fake a footswitch patch change."""
