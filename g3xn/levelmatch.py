@@ -1543,7 +1543,8 @@ class LevelMatch:
 
     def _pedal(self, label, fn, touches=()):
         """Run fn(pedal) as one short pedal job and wait for it. Never call it holding the lock. A job that does not
-        end within PEDAL_SECONDS is cancelled, so it never runs late, and ends in a PedalError."""
+        end within PEDAL_SECONDS ends in a PedalError. A job still queued then is cancelled, so it never runs late.
+        A job the worker already started runs to its end, and its answer is dropped."""
         import concurrent.futures
         future = self.submit(label, fn, touches)
         try:

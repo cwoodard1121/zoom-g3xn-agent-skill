@@ -102,7 +102,20 @@ class StoreTest(unittest.TestCase):
         with self.assertRaises(PedalError) as ctx:
             self.lm._pedal("reading slot 1", lambda pedal: None)
         self.assertEqual(str(ctx.exception), "the pedal did not finish reading slot 1 within 0.1 s")
-        self.assertTrue(stuck.cancelled())                  # it never runs late and moves the pedal
+        self.assertTrue(stuck.cancelled())                  # a queued job never runs late and moves the pedal
+
+    def test_a_timed_out_job_never_runs_on_the_real_worker(self):
+        from g3xn import levelmatch
+        self.addCleanup(setattr, levelmatch, "PEDAL_SECONDS", levelmatch.PEDAL_SECONDS)
+        levelmatch.PEDAL_SECONDS = 0.2
+        hold, ran = threading.Event(), []
+        self.addCleanup(hold.set)
+        self.worker.submit("holding the worker", lambda pedal: hold.wait(10))
+        with self.assertRaises(PedalError):
+            self.lm._pedal("selecting slot 2", lambda pedal: ran.append(pedal.select(2)))
+        hold.set()
+        answer = self.worker.submit("reading the slot", lambda pedal: pedal.current()).result(timeout=5)
+        self.assertEqual((ran, answer), ([], 1))            # skipped, and the worker still answers
 
     def test_a_damaged_session_starts_fresh_and_keeps_the_file(self):
         for damage in ("{not json", '{"rig": [1, 2], "queue": {}}'):

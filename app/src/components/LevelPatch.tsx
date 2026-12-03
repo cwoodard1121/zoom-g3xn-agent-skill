@@ -326,9 +326,9 @@ export function LevelPatch({ id, lm }: { id: string; lm: LevelMatch }) {
             </button>
           </div>
         )}
-        {version && (measureWhy || listenWhy) && (
+        {version && (measureWhy || (!split && listenWhy)) && (
           <p className="lm-hint">
-            {measureWhy && `Play through: ${measureWhy}.`} {listenWhy && `Listen: ${listenWhy}.`}
+            {measureWhy && `Play through: ${measureWhy}.`} {!split && listenWhy && `Listen: ${listenWhy}.`}
           </p>
         )}
       </div>
