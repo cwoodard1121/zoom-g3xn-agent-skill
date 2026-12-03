@@ -1,6 +1,6 @@
 # g3xn
 
-**A desktop app, a Claude plugin, a command line and a Python library for Zoom pedals.**
+A desktop app, a Claude plugin, a command line and a Python library for Zoom pedals.
 
 g3xn works with the Zoom G3Xn guitar pedal and the Zoom B1X FOUR bass pedal.
 
@@ -13,7 +13,7 @@ g3xn has four parts. All four share one pedal.
 
 | Part | What you get |
 |---|---|
-| [Desktop app](#the-desktop-app) | Your tone as a rack of stompboxes, your patches, gigs, a stage view, a tuner, level match and a phone remote |
+| [Desktop app](#the-desktop-app) | A stompbox rack, your patches, gigs, a stage page, a tuner, level match and a phone remote |
 | [Claude plugin](#use-it-with-claude) | An MCP server and a skill. You design tones by talking, and Claude auditions and tweaks them live |
 | [Command line](#command-line) | `g3xn audition`, `g3xn set`, `g3xn save`, backups, gigs and the tuner |
 | [Python library](#python) | `Pedal`, `Patch` and the effect catalog, for your own scripts |
@@ -35,9 +35,9 @@ $ g3xn save 123                    # keep it
 
 ## The desktop app
 
-![The tone view: the effect chain as a row of stompboxes](docs/img/app-tone.png)
+![The Tone page: the effect chain as a row of stompboxes](docs/img/app-tone.png)
 
-The app shows your pedal in one window. It also runs in a browser tab and on a phone. The bar at the top always says what the pedal does now. **Guitar** and **Bass** in that bar switch between the G3Xn and the B1X FOUR. **Let go of the pedal** frees the pedal for ToneLib, and **Take it back** gets it again. The rail on the left holds the pages.
+The app shows your pedal in one window. It also runs in a browser tab and on a phone. The bar at the top always says what the pedal does now. **Guitar** and **Bass** in that bar switch between the G3Xn and the B1X FOUR. **Let go of the pedal** frees the pedal for ToneLib, and **Take it back** gets it again. The rail holds the pages.
 
 ### Tone
 
@@ -45,7 +45,7 @@ The tone playing now, as a rack of stompboxes. Each effect has the knobs the ped
 
 The app never edits your own patches in place. Your first change to a stored patch copies it to the scratch slot. **Keep it in a slot** saves it. **Save over** replaces the patch you started from, and the old patch goes to a file. **A** and **B** keep two versions to flip between. Every change goes into the history, so undo goes back as far as you like.
 
-Claude sits at the bottom of the rack. Type a change, and Claude makes it on the pedal. With the `voice` extra, hold **Talk** and say it. Claude in the app uses your own Claude Code login, so you need [Claude Code](https://claude.com/claude-code) for it.
+Claude sits at the bottom of the rack. Type a change, and Claude makes it on the pedal. With the `voice` extra, press and hold **Hold to talk**, then say it. Claude in the app uses your own Claude Code login, so you need [Claude Code](https://claude.com/claude-code) for it.
 
 ### Patches
 
@@ -73,7 +73,7 @@ The Levels page makes every patch as loud as your reference patch. It also check
 
 ### Phone remote
 
-**Phone** in the top bar shows a QR code, an address and a six-digit code. Open the address on your phone and type the code. The phone then has the whole app until you forget it there. The phone works on the same Wi-Fi or on the computer's hotspot. With [Tailscale](https://tailscale.com) on both devices, it works from anywhere over https. Over https, the phone also lends its mic for push to talk.
+**Phone** in the top bar shows a QR code, an address and a six-digit code. Open the address on your phone and type the code. The phone then has the whole app until you forget it there. The phone works on the same Wi-Fi, or on a hotspot from the computer or the phone. With [Tailscale](https://tailscale.com) on both devices, it works from anywhere over https. Over https, the phone also lends its mic for push to talk.
 
 ### Notifications
 
@@ -107,6 +107,8 @@ You need Python 3.10 or newer and Node.js.
 ```bash
 git clone https://github.com/cwoodard1121/zoom-g3xn-agent-skill
 cd zoom-g3xn-agent-skill
+python -m venv .venv                              # the desktop app looks for the daemon here
+source .venv/Scripts/activate                     # Windows Git Bash (macOS, Linux: .venv/bin/activate)
 pip install -e ".[app,mcp,levelmatch]"            # add voice for push to talk
 cd app && npm install && npm run build && cd ..   # once, and after you pull UI changes
 g3xn-app                                          # the app in its own window
@@ -122,7 +124,7 @@ npm run build            # desktop/out/g3xn-win32-x64/g3xn.exe, on this repo's d
 npm run release          # the release zip, with the daemon frozen inside
 ```
 
-`g3xn.exe` from `npm run build` starts the daemon from this repo's `.venv`, or uses one that runs already. It stops the daemon it started when you close the window. `npm run release` needs the repo's `.venv` with the `app`, `mcp` and `levelmatch` extras and PyInstaller in it. It writes `desktop/out/release/g3xn-<version>-windows-x64.zip`.
+The desktop app starts the daemon from this repo's `.venv`, so install g3xn there first. It uses a daemon that runs already, if there is one. It stops the daemon it started when you close the window. `npm run release` needs the repo's `.venv` with the `app`, `mcp` and `levelmatch` extras and PyInstaller in it. It writes `desktop/out/release/g3xn-<version>-windows-x64.zip`.
 
 ### The daemon
 
@@ -132,11 +134,15 @@ Behind the window is `g3xn-daemon`. This one process holds the pedal, so the app
 
 Level match makes every patch as loud as your reference patch, so the set stays even. The reference is the patch on pedal slot 1. The app records your dry guitar once per song. This recording is the DI. The app then plays the DI through each version of a patch and records what comes back. It measures loudness, peak, squash and EQ against the reference. Claude proposes one or two knob changes per version. You approve a version, and the app saves it to a slot.
 
-**The loop.** A cable takes the computer's audio output into the pedal input. The pedal output goes into a recorder input on the computer, such as a USB audio interface. Pick both sound devices in the rig bar at the top of the Levels page.
+### The loop
 
-**The two rigs.** **One cable** uses one pedal input for both jobs. The guitar goes in to record a DI. The aux cable from the computer goes in to play it back. Press **Guitar in** or **Aux in** each time you move the cable. **Two channels** puts the guitar in a Hi-Z mixer channel. The aux cable stays in the pedal input, so nothing moves. Set its playback level once: press **Hi-Z gain** with the aux in the Hi-Z channel, or calibrate with **Gain**.
+A cable takes the computer's audio output into the pedal input. The pedal output goes into a recorder input on the computer, such as a USB audio interface. Pick both sound devices in the rig bar at the top of the Levels page.
 
-**The steps.**
+### The two rigs
+
+**One cable** uses one pedal input for both jobs. The guitar goes in to record a DI. The aux cable from the computer goes in to play it back. Press **Guitar in** or **Aux in** each time you move the cable. **Two channels** puts the guitar in a Hi-Z mixer channel. The aux cable stays in the pedal input, so nothing moves. Set its playback level once: press **Hi-Z gain** with the aux in the Hi-Z channel, or calibrate with **Gain**.
+
+### The steps
 
 1. Build the queue. Pick a backup and a gig, then press **Build the queue**. The queue starts with the reference, then the songs of the gig in set order, then your other patches.
 2. Probe the loop. With the aux in, press **Probe**. **Test tone** plays a 440 Hz tone through the pedal and says which half of the loop is broken. On the Two channels rig, turn the guitar volume to 0 while the pedal plays.
@@ -145,7 +151,11 @@ Level match makes every patch as loud as your reference patch, so the set stays 
 5. Measure. **Play through** plays the DI through a version and shows the numbers against the reference.
 6. Match. Claude proposes new versions in the chat. Press **Approve**, then **Save to slot**. A slot that holds a patch needs **Save over**, and the old patch goes to a file.
 
-**Record all.** Record all records a DI for every song in one go, with the guitar in. It counts you in for 4 s, records 30 s from your first note, and moves to the next song. Skip ends a song early and keeps nothing. Redo records the song again, or the song before during the count-in. Stop keeps the songs already done. Songs that have a DI already are left out. The daemon runs it at `POST /api/levelmatch/record_all`, with `/skip` and `/redo` to steer it.
+### Record all
+
+Record all records a DI for every song in one go, with the guitar in. Press **Record all songs** on the Levels page. The Record all page lists the songs that have no DI yet. Tick the box below the list to also record the songs that have a DI already. Set the take length (30 s at first) and the lead-in (6 s at first), then press the **Start** button.
+
+For each song, the lead-in counts down first. The take starts at your first note and runs for the take length. Then the next song comes up. **Skip this song** ends a song early and keeps nothing. **Start this song again** records the song again. During a lead-in, the same button records the song before. **Stop** keeps the songs already done and drops the take in progress. A take that peaks over −1 dBFS is too hot, and the page says so. After a run, **Record again** records one song again.
 
 The session lives in `~/.g3xn/levelmatch`: the DIs, the takes, every version and the plots. From source, install level match with the `levelmatch` extra:
 
@@ -155,9 +165,9 @@ pip install -e ".[app,levelmatch]"
 
 ## Use it with Claude
 
-You need [uv](https://docs.astral.sh/uv/). It installs Python and the dependencies for you. Plug the pedal in and **close ToneLib / Guitar Lab** first.
+You need [uv](https://docs.astral.sh/uv/). It installs Python and the dependencies for you. Plug the pedal in and close ToneLib or Guitar Lab first.
 
-**Claude Code**
+### Claude Code
 
 ```text
 /plugin marketplace add cwoodard1121/zoom-g3xn-agent-skill
@@ -179,7 +189,7 @@ I'm on the bass now.
 
 Claude asks before it replaces a slot that is not Empty. Everything you hear while you design happens on the scratch slot (150 on the G3Xn, 50 on the B1X FOUR). Your patches stay as they are until you say save. With web search or Claude in Chrome, Claude researches a rig before it builds the tone. Ask "what did Knopfler use on Sultans?" While the app runs, Claude also drives level match.
 
-**Claude Desktop and other MCP clients**
+### Claude Desktop and other MCP clients
 
 Clone the repo. Then add the server to `claude_desktop_config.json` (Settings, Developer, Edit config):
 
@@ -200,16 +210,16 @@ The agent's playbook is [`skills/zoom-g3xn/SKILL.md`](skills/zoom-g3xn/SKILL.md)
 
 | | |
 |---|---|
-| **Read and write patches** | Every slot, byte-exact. Every factory and user patch round-trips unchanged |
-| **Build patches offline** | By effect and knob name, with the pedal's own defaults, range checks, chain-length and DSP limits |
-| **Audition instantly** | Loads any patch onto the scratch slot in about 0.1 s. Knob, on/off, volume and name changes go live in under 0.1 s |
-| **See what the pedal shows** | Reads the screen text, so you get the numbers and names on the pedal. FD TWNR's knobs read 10 higher on screen than in the file. Rhythm shows pattern names like `GUIDE` |
-| **Tuner** | Turns it on and streams the note and the meter |
-| **Effect catalog** | Name, group, description, DSP cost, chain positions, and the range, default and meaning of every knob |
-| **Backups** | Every slot to `.zptc` files in one command |
-| **Gigs** | A setlist file goes onto consecutive slots. A plan shows what gets replaced, and a backup runs first |
-| **ToneLib import** | Reads `.zg3xn` exports directly |
-| **Bass pedal** | The B1X FOUR: 50 slots, 5 effects per patch, live edits and screen text. `g3xn mode b1xfour` or the app's **Bass** button switches to it |
+| Read and write patches | Every slot, byte-exact. Every factory and user patch round-trips unchanged |
+| Build patches offline | By effect and knob name, with the pedal's own defaults, range checks, chain-length and DSP limits |
+| Audition instantly | Loads any patch onto the scratch slot in about 0.1 s. Knob, on/off, volume and name changes go live in under 0.1 s |
+| See what the pedal shows | Reads the screen text, so you get the numbers and names on the pedal. FD TWNR's knobs read 10 higher on screen than in the file. Rhythm shows pattern names like `GUIDE` |
+| Tuner | Turns it on and streams the note and the meter |
+| Effect catalog | Name, group, description, DSP cost, chain positions, and the range, default and meaning of every knob |
+| Backups | Every slot to `.zptc` files in one command |
+| Gigs | A setlist file goes onto consecutive slots. A plan shows what gets replaced, and a backup runs first |
+| ToneLib import | Reads `.zg3xn` exports directly |
+| Bass pedal | The B1X FOUR: 50 slots, 5 effects per patch, live edits and screen text. `g3xn mode b1xfour` or the app's **Bass** button switches to it |
 
 ## Install (library and command line)
 
@@ -219,7 +229,7 @@ cd zoom-g3xn-agent-skill
 pip install -e .
 ```
 
-Plug the pedal in over USB and **close ToneLib / Guitar Lab**. Windows lets only one program use a MIDI port at a time.
+Plug the pedal in over USB and close ToneLib or Guitar Lab. Windows lets only one program use a MIDI port at a time.
 
 ## Command line
 
@@ -327,7 +337,7 @@ Notes on the patch format are at the top of [`g3xn/patch.py`](g3xn/patch.py).
 
 Done: the Claude plugin, the desktop app, the phone remote, the B1X FOUR, gigs on GitHub and level match.
 
-Next: a Record all page on the Levels screen, and a screen for MIDI footswitches. The daemon has both already. The plan is in [`docs/APP_PLAN.md`](docs/APP_PLAN.md).
+Next: a page for MIDI footswitches. The daemon has the footswitch part already. The plan is in [`docs/APP_PLAN.md`](docs/APP_PLAN.md).
 
 ## Credits
 
