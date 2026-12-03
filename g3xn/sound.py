@@ -7,6 +7,7 @@ the patch squashes, its tone, and PNG pictures an agent or the app can show.
     squash(sent, take, baseline)  the take's level against the sent signal's (an LmSquash dict)
     response, eq_bands, null_db   the take against its DI
     echo_db, tones                the probe's echo and hum
+    sine_db                       one steady sine's level: the test tone and the 60 Hz hum
     spectrum, envelope            what the Levels screen draws
     wave_picture, eq_picture      PNG files, drawn with numpy and zlib only
 
@@ -231,6 +232,18 @@ def tones(x, count=5, below=2000.0):
     k = np.arange(1, len(power) - 1)
     k = k[(power[k] >= power[k - 1]) & (power[k] > power[k + 1]) & (freq[k] < below)]
     return [{"hz": _r2(freq[i]), "db": _r2(10 * np.log10(power[i] + 1e-30))} for i in k[np.argsort(-power[k])][:count]]
+
+
+def sine_db(x, hz):
+    """The peak level in dBFS of the steady sine at `hz` in x: a least-squares fit of a sine and a
+    cosine at that frequency, so noise and other tones barely move it. -240 when x is silent."""
+    x = np.asarray(x, "float64")
+    if not len(x):
+        return db(0.0)
+    t = 2 * np.pi * hz * np.arange(len(x)) / RATE
+    basis = np.stack([np.sin(t), np.cos(t)], axis=1)
+    (a, b), *_ = np.linalg.lstsq(basis, x, rcond=None)
+    return db(np.hypot(a, b))
 
 
 def squash(sent, take, baseline=None):

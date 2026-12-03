@@ -43,6 +43,15 @@ class SoundTest(unittest.TestCase):
         self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
         return struct.unpack(">II", data[16:24])
 
+    def test_sine_db_reads_one_frequency(self):
+        # The test tone at 440 Hz and mains hum at 60 Hz, each read on its own under noise.
+        t = np.arange(RATE) / RATE
+        x = 0.1 * np.sin(2 * np.pi * 440 * t + 0.3) + 0.01 * np.sin(2 * np.pi * 60 * t + 1.0) + self.noise(RATE, -60)
+        self.assertAlmostEqual(sound.sine_db(x, 440), -20.0, delta=0.05)
+        self.assertAlmostEqual(sound.sine_db(x, 60), -40.0, delta=0.1)
+        self.assertLess(sound.sine_db(x, 1000), -80)
+        self.assertLess(sound.sine_db(np.zeros(RATE), 440), -200)
+
     def test_known_gain_reads_as_that_gain(self):
         x = self.noise(20 * RATE, -30)
         quiet, loud = sound.levels(x), sound.levels(x * 10 ** (6 / 20))

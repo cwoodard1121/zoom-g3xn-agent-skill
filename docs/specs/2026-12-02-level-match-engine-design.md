@@ -232,6 +232,21 @@ The Hi-Z gain is a one-time job on the split rig: `POST /api/levelmatch/hiz`, jo
 
 A Hi-Z gain whose checks all pass sets `rig.hiz_gain_db` to `gain_db`, the return against the sent signal. It sets `rig.playback_gain_db` to `-hiz_gain_db` and sets `rig.hiz_at`. It clears `calibrated_at`, `rig.loop_db` and `rig.dial_at`. It also clears `probed_at`, because the aux moves back to the pedal input afterwards, and a probe from before the Hi-Z gain no longer counts. The Empty patch goes back to patch volume 100 in `finally`. A split DI record puts the version back at its own volume in `finally` too, so no job leaves the pedal muted. A passed Hi-Z gain can move `hiz_gain_db` from its old value. Past 0.5 dB, every split clip recorded before it gets the problem `"recorded at an unknown monitor dial: record it again"`. A failed Hi-Z gain changes none of those. Afterwards Cameron puts the aux back in the pedal input. He presses Calibrate once a split DI exists, because calibrate plays a clip.
 
+### The test tone
+
+`POST /api/levelmatch/tone` is job kind `tone`, on both rigs. It checks the loop in one press and says which half is broken (rig event E, 2026-12-03). It needs no cable state, no probe and no queue. On the swap rig it puts the DI patch on the scratch slot. On the split rig it puts the Empty patch at patch volume 100 there. It records 3 s of silence for the noise and the 60 Hz hum, as the probe does. Then it plays 2 s of 440 Hz at -20 dBFS peak on the left channel, with a 10 ms fade at each end. It reads the return from 0.7 s to 1.9 s into the recording, as the 440 Hz sine in it (`sound.sine_db`, a least-squares fit). So noise and hum barely move the reading. The result is an `LmTone`. The tone stores nothing: the rig, its checks, `probed_at` and `calibrated_at` stay as they were.
+
+The verdict names the first thing wrong, in this order:
+
+| Verdict | When |
+|---|---|
+| `nothing came back: check the aux cable, the pedal output, and that channel's monitor knob` | the 440 Hz sine in the return is under 20 dB over the 440 Hz sine in the silence |
+| `it came back %+.1f dB louder than sent: turn that channel's monitor knob down to where the loop is near 0 dB` | `gain_db` over +6 dB, or a recorded sample clipped |
+| `noise at %.0f dBFS: turn the guitar volume to 0` | `noise_db` over -60 dBFS |
+| `the tone came back at %+.1f dB: the loop works` | none of the above. `passed` is true only here |
+
+"Nothing came back" is a verdict, not a job error, so the noise and the return level stay in the result.
+
 ### Listen
 
 With the guitar in, Cameron plays live through a version on the scratch slot. The engine pushes the version with the same read-back as measure step 3. It records the return with the gate and measures levels and the spectrum against the reference. A listen has no DI, so it has no squash, EQ against the DI or null. Listen needs the guitar in the pedal. On the split rig it answers 409 `"Listen needs the guitar in the pedal: switch the rig to one cable"`.
@@ -293,7 +308,7 @@ Save checks in this order: busy, then the approved version. It answers 409 busy 
 6. Lifespan's `finally` calls `levelmatch.close()`. It stops a job, closes the stream and removes the watcher.
 7. `POST /api/mode` refuses a pedal switch while a job runs.
 8. A version that changes the scratch slot calls `heard(view, reason)`. That emits `live` and records the time machine with source "levelmatch". It runs on the event loop through `hub.loop.call_soon_threadsafe`, so live and history events leave from the event loop in order.
-9. The jobs are probe, Hi-Z gain, calibrate, record, measure and listen. While one runs, every other route that changes what the pedal plays answers 409 `"level match is busy (%s): wait, or stop it first"`. The routes: `/api/audition`, `/api/tweak`, `/api/play`, `/api/morph`, `/api/history/{id}/play`, `/api/undo`, `/api/redo`, `/api/patches/{n}/select`, `/api/patches/{n}/save`, `PUT /api/patches/{n}`, `/api/gigs/load`, `/api/setlists/{id}/load`, `/api/setlists/{id}/restore`, `/api/backups/restore`, `/api/backup`, `/api/stomp`, `/api/release`, `/api/tuner`. Level match's own save is refused the same way. While that save writes, no job starts: `busy()` reads "save", and a job answers `"level match is busy (save): wait, or stop it first"`. A MIDI footswitch bound to a pedal action does nothing during a job, and the app gets a `footswitch` event with that busy text as its `error`. A footswitch bound to talk still works.
+9. The jobs are probe, Hi-Z gain, test tone, calibrate, record, measure and listen. While one runs, every other route that changes what the pedal plays answers 409 `"level match is busy (%s): wait, or stop it first"`. The routes: `/api/audition`, `/api/tweak`, `/api/play`, `/api/morph`, `/api/history/{id}/play`, `/api/undo`, `/api/redo`, `/api/patches/{n}/select`, `/api/patches/{n}/save`, `PUT /api/patches/{n}`, `/api/gigs/load`, `/api/setlists/{id}/load`, `/api/setlists/{id}/restore`, `/api/backups/restore`, `/api/backup`, `/api/stomp`, `/api/release`, `/api/tuner`. Level match's own save is refused the same way. While that save writes, no job starts: `busy()` reads "save", and a job answers `"level match is busy (save): wait, or stop it first"`. A MIDI footswitch bound to a pedal action does nothing during a job, and the app gets a `footswitch` event with that busy text as its `error`. A footswitch bound to talk still works.
 10. One `threading.RLock` guards the session. Every read for a reply, every change and every `_save()` holds it. Audio playback and pedal waits never hold it.
 
 ### The Levels screen
@@ -303,7 +318,7 @@ The rail gets a link "Levels" (one word, so the 136 px rail does not wrap). The 
 1. Top: the rig bar on a black panel.
    1. A setup switch: "One cable" (swap) and "Two channels" (split), as a segmented switch.
    2. On the swap rig: two cable buttons, Guitar in and Aux in, as a segmented switch. On the split rig they are replaced by the line "Guitar → Hi-Z channel · aux → pedal". Next to it go a "Hi-Z gain" button and a glass readout of `hiz_gain_db`. The button has the hint "One time: plug the aux into the Hi-Z channel, press Hi-Z gain, then put the aux back in the pedal and press Probe".
-   3. The output and input device pickers. Glass readouts for playback gain, recorder offset, delay and Empty baseline. Probe and Calibrate buttons. While `last` holds a probe's result, a readout shows it: `marker_db` on the swap rig, `mute_db` on the split rig. After another job or a restart the readout is blank, and `rig.checks` still shows the probe's checks. Calibrate is disabled while `clips` holds no clip of the rig's setup. Its title then shows the 409 text.
+   3. The output and input device pickers. Glass readouts for playback gain, recorder offset, delay and Empty baseline. Probe, Test tone and Calibrate buttons. While `last` holds a test tone's result, its verdict shows under the buttons. While `last` holds a probe's result, a readout shows it: `marker_db` on the swap rig, `mute_db` on the split rig. After another job or a restart the readout is blank, and `rig.checks` still shows the probe's checks. Calibrate is disabled while `clips` holds no clip of the rig's setup. Its title then shows the 409 text.
    4. The check results: probe, calibrate and Hi-Z gain apart. The running job with a progress bar and Stop. A live level meter while a recording runs.
    5. A reminder line: "Do Not Disturb on, BenQ volume 100 %, monitor dial untouched." On the split rig a second line: "Leave both channels' gain, fader and monitor send where they are. Nothing can see the Hi-Z channel's own gain knob." And a third: "Guitar volume at 0 while the pedal plays."
 2. Left column: the queue. Each patch shows its song, its patch name, its status and its slot through `num()`.
@@ -321,7 +336,7 @@ The screen reads `GET /api/levelmatch` on open, when the link comes back, and wh
 
 ### Claude in the chat
 
-The MCP server gets thirteen `level_match_*` tools. They work only through the running app. Without it they answer "level match runs inside the g3xn app: start it (g3xn-app or g3xn-daemon) and try again". `INSTRUCTIONS`, the chat's `SYSTEM_PROMPT` and `skills/zoom-g3xn/SKILL.md` describe the loop. Change one or two knobs per round, and say each change in the pedal's words. Keep the level the same while Cameron judges tone. Play the whole take with the stomps, and let Cameron judge the stomped part last. Read his decisions back before the next version. All three also say: "On the split rig Cameron plays dry and stomps the song's switches. Read the logged stomps back to him before the first measure." All three also carry Cameron's decisions in these words: "Past patch volume 120, raise a level effect after the amp (OutputBST, Gt GEQ 7 VOL or the amp's VOL). Never add gain before the amp. Keep compression light and per song: no heavy squash with make-up gain."
+The MCP server gets fourteen `level_match_*` tools. They work only through the running app. Without it they answer "level match runs inside the g3xn app: start it (g3xn-app or g3xn-daemon) and try again". `INSTRUCTIONS`, the chat's `SYSTEM_PROMPT` and `skills/zoom-g3xn/SKILL.md` describe the loop. Change one or two knobs per round, and say each change in the pedal's words. Keep the level the same while Cameron judges tone. Play the whole take with the stomps, and let Cameron judge the stomped part last. Read his decisions back before the next version. All three also say: "On the split rig Cameron plays dry and stomps the song's switches. Read the logged stomps back to him before the first measure." All three also carry Cameron's decisions in these words: "Past patch volume 120, raise a level effect after the amp (OutputBST, Gt GEQ 7 VOL or the amp's VOL). Never add gain before the amp. Keep compression light and per song: no heavy squash with make-up gain."
 
 Cameron approves and removes, in chat or on the screen. Claude records only a decision Cameron made, with his words in `text`. Claude never sets the cable or the rig setup. It asks Cameron to press Guitar in or Aux in, or One cable or Two channels. Claude starts the Hi-Z gain only after Cameron says the aux is in the Hi-Z channel.
 
@@ -383,7 +398,7 @@ type LmSource = "app" | "claude";
 type LmStepKey = "di" | "calibrate" | "baseline" | "propose" | "versions" | "approve" | "save";
 type LmStepStatus = "todo" | "doing" | "done" | "skipped";
 type LmPatchStatus = "todo" | "working" | "approved" | "saved" | "removed";
-type LmJobKind = "probe" | "hiz" | "calibrate" | "record" | "measure" | "listen";
+type LmJobKind = "probe" | "hiz" | "tone" | "calibrate" | "record" | "measure" | "listen";
 type LmNoteKind = "proposal" | "finding" | "question" | "note";
 type LmDecisionKind = "approve" | "deny" | "remove" | "note";
 
@@ -597,6 +612,17 @@ interface LmHiz {
   passed: boolean;
 }
 
+interface LmTone {
+  sent_db: number;                // the 440 Hz tone's peak as sent: -20 dBFS
+  back_db: number;                // the 440 Hz sine's peak in the return's steady part, dBFS
+  gain_db: number;                // back_db - sent_db
+  noise_db: number;               // the RMS of 3 s of silence, dBFS
+  hum_db: number;                 // the 60 Hz hum in that silence, dBFS as the RMS of a sine (as LmProbe.hum)
+  clipped: number;                // recorded samples at or over 0.999
+  verdict: string;                // see The test tone
+  passed: boolean;                // the loop works
+}
+
 interface LmCalibration {
   clip: string;
   solve: "gain" | "offset";       // always "offset" on the split rig; always "gain" on the swap rig while calibrated_at is null
@@ -679,6 +705,7 @@ Every route is in `create_app`, before the static mount, tag `levelmatch`. Bodie
 | `PUT /api/levelmatch/patches/{id}` | `{song?: string, clip?: string \| null, start_s?: number, seconds?: number, stomp_effects?: string[], stomps?: LmStomp[], target_slot?: number \| null, current?: boolean}` | `LmPatch` |
 | `POST /api/levelmatch/probe` | `{}` | `LmJob` (result `LmProbe`) |
 | `POST /api/levelmatch/hiz` | `{}` | `LmJob` (result `LmHiz`) |
+| `POST /api/levelmatch/tone` | `{}` | `LmJob` (result `LmTone`) |
 | `POST /api/levelmatch/calibrate` | `{clip?: string, start_s?: number, seconds?: number, solve?: "gain" \| "offset"}` | `LmJob` (result `LmCalibration`) |
 | `POST /api/levelmatch/record` | `{clip: string, song?: string, patch?: string, replace?: boolean, min_seconds?: number, quiet_seconds?: number, max_seconds?: number}` | `LmJob` (result `LmClip`) |
 | `POST /api/levelmatch/patches/{id}/measure` | `{version?: number, from_version?: number, changes?: LmChange[], volume?: number, tone?: Tone, why?: string, start_s?: number, seconds?: number}` | `LmJob` (result `LmVersion`) |
@@ -711,6 +738,7 @@ Route rules:
 14. `GET /spectrum`: `versions` defaults to every measured version. Curves come in this order: "DI", then "v<n>" for each version, then "Reference" when there is one. Each curve is shifted so its total power equals the DI's. A named version without a measure answers 400 `"%s v%d has no measure yet"`.
 15. `POST /calibrate`: `clip` defaults to the newest clip of the rig's setup. Without `clip` and with no such clip, it answers 409 `"record a DI on the %s rig first: calibrate plays one"`, on both rigs. A clip from the other rig answers 409 `"%s was recorded on the %s rig: record it again, or switch the rig back"`. On the swap rig `solve` defaults to `gain` while `calibrated_at` is null, and to `offset` once it is set. An offset solve while `calibrated_at` is null answers 400 `"calibrate with solve gain first: the playback gain is not solved on this rig"`. On the split rig `solve` defaults to `offset`. A gain solve there answers 400 `"the split rig takes its playback gain from the Hi-Z channel: use solve offset"`. A split calibrate needs `rig.hiz_at`, else 409 `"measure the Hi-Z gain first"`.
 16. `POST /hiz`: the split rig only. On the swap rig it answers 409 `"the Hi-Z gain is for the split rig: switch the rig to two channels"`. It needs no queue, no probe and no clip. It never checks the cable, because the split rig has none to move.
+17. `POST /tone`: both rigs. It needs no queue, no probe, no clip and no cable state. It refuses only while level match cannot run or a job runs. It changes nothing in the rig.
 
 ### Errors
 
@@ -806,6 +834,7 @@ Each tool calls the daemon over HTTP. A waiting tool polls `GET /api/levelmatch/
 | `level_match_patch` | `patch, song=None, clip=None, start_s=None, seconds=None, stomp_effects=None, stomps=None, target_slot=None, show=True` | `PUT /patches/{patch}` (`show` is `current`) | `LmPatch` |
 | `level_match_check` | `kind="calibrate", clip="", start_s=5.0, seconds=15.0, solve="", wait=True` | `POST /probe` or `/calibrate` | `LmProbe` or `LmCalibration` |
 | `level_match_hiz` | `wait=True` | `POST /hiz` | `LmHiz`, or `LmJob` without `wait` |
+| `level_match_tone` | `wait=True` | `POST /tone` | `LmTone`, or `LmJob` without `wait` |
 | `level_match_record` | `clip, song="", patch="", replace=False, wait=False` | `POST /record` | `LmJob`, or `LmClip` with `wait` |
 | `level_match_listen` | `patch, version=None, seconds=60.0, wait=True` | `POST /patches/{patch}/listen` | `LmListen` |
 | `level_match_measure` | `patch, version=None, from_version=None, changes=None, volume=None, tone=None, why="", start_s=None, seconds=None, wait=True` | `POST /patches/{patch}/measure` | `LmVersion` |
@@ -833,6 +862,7 @@ drift(ref, rec, window_s=3.0, search_s=None) -> float   # None: max(0.02, 0.0002
 stretch(x, extra) -> ndarray
 squash(sent, take, baseline=None) -> dict | None
 null_db(di, take) -> float
+sine_db(x, hz) -> float                     # one steady sine's peak in dBFS: the test tone and the 60 Hz hum
 response(di, take) -> list[dict]
 eq_bands(di, take, centres=OCTAVES) -> list[dict]
 spectrum(x) -> list[float]
@@ -860,7 +890,7 @@ class LevelMatch(folder, model, submit, emit, watch=None, unwatch=None, sound=No
   spectrum(pid, versions=None), set_rig(source="app", **fields), build_queue(folder, gig=None, reference_from=94,
   first_own_slot=76, replace=False), set_patch(pid, **fields), add_note(pid, text, kind, version, source),
   decide(pid, decision, version, text, source), next_slot(), slot_for(pid, slot=None), save(pid, slot, replace=False),
-  probe(), hiz(), calibrate(clip=None, start_s=5.0, seconds=15.0, solve=None), record(clip, song="", pid=None,
+  probe(), hiz(), tone(), calibrate(clip=None, start_s=5.0, seconds=15.0, solve=None), record(clip, song="", pid=None,
   replace=False, min_seconds=20, quiet_seconds=10, max_seconds=240), measure(pid, version=None, from_version=None,
   changes=None, volume=None, tone=None, why="", start_s=None, seconds=None, source="app"),
   listen(pid, version=None, seconds=60, quiet_seconds=5), job(), stop(keep=True), busy(), close()
@@ -970,3 +1000,4 @@ Cameron asked Claude to build on its own while he studied. The amendment does no
 12. `deltas.vs_previous` is null when the two measures used clips of different setups. The metrics table dims columns from the other rig.
 13. The split rig keeps the texts "calibrate the loop first (aux in, the DI patch)" and "%s has no DI yet: record one with the guitar in". Both stay true on the split rig: the aux is in the pedal, and the guitar is in its channel.
 14. Three split error texts came from the editor, not the amendment: "the rig setup is swap or split", "probe the loop first: the mute is not checked yet" and "the Hi-Z gain is for the split rig: switch the rig to two channels".
+15. The test tone's thresholds and the order of its verdicts came from Claude on 2026-12-03, not from Cameron. A loop over +6 dB is too loud. A return under 20 dB over the silence at 440 Hz is nothing. Noise over -60 dBFS is too much, the DI noise limit. The first thing wrong wins: nothing, then too loud, then noise.

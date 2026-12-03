@@ -202,6 +202,14 @@ class RoutesTest(Calls, unittest.TestCase):
         self.ready()
         self.refused("POST", LM + "/patches/p106/measure", {}, 409, "p106 has no DI yet")
 
+    def test_tone_needs_no_cable_and_no_queue(self):
+        job = self.ok("POST", LM + "/tone", {})
+        self.assertEqual((job["kind"], job["patch"]), ("tone", None))
+        tone = self.result(job)
+        self.assertEqual(tone["verdict"], "the tone came back at %+.1f dB: the loop works" % tone["gain_db"])
+        self.assertTrue(tone["passed"])
+        self.assertIsNone(self.ok("GET", LM)["rig"]["probed_at"])
+
     def test_record_calibrate_measure_end_to_end(self):
         self.build()
         self.probe_first()

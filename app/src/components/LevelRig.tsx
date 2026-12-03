@@ -3,7 +3,7 @@
 // the live input level while a recording or a listen runs.
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { LevelMatch, LmCable, LmClip, LmDevices, LmProbe, LmRigRequest, LmSetup } from "../api";
+import type { LevelMatch, LmCable, LmClip, LmDevices, LmProbe, LmRigRequest, LmSetup, LmTone } from "../api";
 import { usePedal } from "../pedal";
 
 const SETUPS: { setup: LmSetup; label: string }[] = [
@@ -83,6 +83,8 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
   // The last probe's marker or mute reading, until another job runs. LmRig keeps neither.
   const probe = lm.last?.job.kind === "probe" && lm.last.error === null && lm.last.result ? (lm.last.result as LmProbe) : null;
   const probeDb = probe && (split ? probe.mute_db : probe.marker_db);
+  // The last test tone's verdict, until another job runs.
+  const tone = lm.last?.job.kind === "tone" && lm.last.error === null && lm.last.result ? (lm.last.result as LmTone) : null;
   const level = levelmatch.level;
   // The last calibrate failed: Play through waits for one that passes, whatever calibrated_at says.
   const calibrateFailed = rig.checks.some((c) => c.kind === "calibrate" && !c.passed);
@@ -174,6 +176,9 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
         <button className="button primary" disabled={busy || auxWhy !== null} title={auxWhy ?? undefined} onClick={() => act(() => api.lmProbe())}>
           Probe
         </button>
+        <button className="button" disabled={busy} title="A 440 Hz tone through the pedal. It says which half of the loop is broken." onClick={() => act(() => api.lmTone())}>
+          Test tone
+        </button>
         {!split && (
           <span className="segmented" role="group" aria-label="Solve">
             <button aria-pressed={solve === "gain"} onClick={() => setSolvePick("gain")}>Gain</button>
@@ -208,6 +213,7 @@ export function LevelRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMa
           Calibrate
         </button>
       </div>
+      {tone && <p className={`detail-note${tone.passed ? "" : " error"}`} role="status">Test tone: {tone.verdict}.</p>}
       {(auxWhy || calibrateWhy) && (
         <p className="lm-hint">
           {auxWhy ? `Probe and Calibrate: ${auxWhy}.` : `Calibrate: ${calibrateWhy}.`}

@@ -1507,6 +1507,12 @@ def create_app(make_pedal, port=DEFAULT_PORT, announce=True, history_file=None, 
         """The split rig's one-time Hi-Z gain, with the aux in the Hi-Z channel. Starts a job."""
         return await asyncio.to_thread(levelmatch.hiz)
 
+    @app.post("/api/levelmatch/tone", tags=["levelmatch"])
+    async def lm_tone():
+        """A test tone through the loop, with a verdict that says which half of the loop is broken. Needs no
+        cable, no probe and no queue, and changes nothing in the rig. Starts a job."""
+        return await asyncio.to_thread(levelmatch.tone)
+
     @app.post("/api/levelmatch/calibrate", tags=["levelmatch"])
     async def lm_calibrate(req: LmCalibrateRequest = LmCalibrateRequest()):
         """Play a DI excerpt through the loop and solve the playback gain or the recorder offset. Starts a job."""

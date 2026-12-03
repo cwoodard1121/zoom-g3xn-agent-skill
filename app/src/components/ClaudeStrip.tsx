@@ -187,6 +187,8 @@ export function describe(t: ChatTool): string {
       return i.kind === "probe" ? "Probe the loop" : "Calibrate";
     case "level_match_hiz":
       return "Measure the Hi-Z gain";
+    case "level_match_tone":
+      return "Play a test tone";
     case "level_match_note":
       return `Note on ${i.patch}`;
     case "level_match_decide": {

@@ -876,6 +876,65 @@ class EngineTest(unittest.TestCase):
         self.assertFalse(probe["passed"])
         self.assertIsNone(self.rig()["probed_at"])                 # Record waits for a probe that passes
 
+    # --- the test tone ---
+
+    def tone(self):
+        """A test tone that ends without an error: its result (LmTone)."""
+        tone = self.result(self.lm.tone())
+        self.assertEqual(set(tone), {"sent_db", "back_db", "gain_db", "noise_db", "hum_db", "clipped", "verdict",
+                                     "passed"})
+        return tone
+
+    def test_tone_says_the_loop_works(self):
+        # Rig event E: a check of the loop that needs no cable, no probe and no queue.
+        before = copy.deepcopy(self.rig())
+        self.assertIsNone(self.lm.state()["cable"])
+        job = self.lm.tone()
+        self.assertEqual((job["kind"], job["patch"]), ("tone", None))
+        self.wait_doing("playing the test tone")
+        self.assertNotIn("doing", self.steps("p107").values())     # the tone works on no plan step
+        tone = self.result(job)
+        self.assertEqual(tone["sent_db"], -20.0)
+        self.assertAlmostEqual(tone["gain_db"], 0.0, delta=0.1)
+        self.assertAlmostEqual(tone["back_db"], -20.0, delta=0.1)
+        self.assertEqual((tone["verdict"], tone["passed"]), ("the tone came back at %+.1f dB: the loop works"
+                                                             % tone["gain_db"], True))
+        self.assertLess(tone["noise_db"], -70)
+        self.assertLess(tone["hum_db"], -80)
+        self.assertEqual(self.vp.buffer.chain[0].name, "Gt GEQ 7")  # the DI patch, as the probe plays
+        self.assertEqual(self.rig(), before)                        # no probe, calibrate or check changes
+
+    def test_tone_says_nothing_came_back(self):
+        self.process = self.gain(-200.0)                            # the monitor knob at 0
+        tone = self.tone()
+        self.assertEqual((tone["verdict"], tone["passed"]), ("nothing came back: check the aux cable, the pedal "
+                                                             "output, and that channel's monitor knob", False))
+        self.assertLess(tone["noise_db"], -70)                      # the numbers stay, unlike a failed probe
+        self.assertLess(tone["back_db"], -100)
+        self.assertEqual(self.rig()["checks"], [])
+
+    def test_tone_says_the_loop_is_too_loud(self):
+        import numpy as np
+        self.process = self.gain(19.0)                              # the monitor knob too high
+        tone = self.tone()
+        self.assertAlmostEqual(tone["gain_db"], 19.0, delta=0.1)
+        self.assertEqual((tone["verdict"], tone["passed"]),
+                         ("it came back %+.1f dB louder than sent: turn that channel's monitor knob down to where the "
+                          "loop is near 0 dB" % tone["gain_db"], False))
+        self.process = lambda x, patch: np.clip(lm_fixtures.volume_gain(x, patch) * 100, -1.0, 1.0)
+        tone = self.tone()
+        self.assertGreater(tone["clipped"], 0)
+        self.assertTrue(tone["verdict"].startswith("it came back +"), tone["verdict"])
+
+    def test_tone_says_turn_the_guitar_down(self):
+        self.noise_db = -50.0                                       # the guitar's volume up on the split rig
+        self.lm.set_rig(setup="split")
+        tone = self.tone()
+        self.assertAlmostEqual(tone["noise_db"], -50, delta=1)
+        self.assertEqual((tone["verdict"], tone["passed"]),
+                         ("noise at %.0f dBFS: turn the guitar volume to 0" % tone["noise_db"], False))
+        self.assertEqual((self.vp.buffer.chain, self.vp.buffer.volume), ([], 100))   # the Empty patch at volume 100
+
     def test_a_gain_past_20_db_is_refused_in_plain_words(self):
         self.probe_first()
         self.record("a")

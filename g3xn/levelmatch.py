@@ -14,7 +14,7 @@ The session lives in its folder: session.json, the DI clips in di/, and each ver
 versions/<patch>/v<n>.zptc. docs/specs/2026-12-02-level-match-engine-design.md names every field.
 Plan steps, status and every number against the reference are worked out on each read, never kept.
 
-The jobs (probe, hiz, calibrate, record, measure, listen) run one at a time on the engine's own
+The jobs (probe, hiz, tone, calibrate, record, measure, listen) run one at a time on the engine's own
 thread. Each job method checks what it can at once and returns an LmJob. The rest arrives as a
 `done` event and in job()["last"].
 
@@ -91,6 +91,13 @@ ALIGN_SECONDS = 20.0        # a take lines up on this much of its start
 LEVEL_EVERY, JOB_EVERY = 0.25, 0.5      # at most 4 level events and 2 job events a second
 MAX_LISTEN = 240
 STOP_SECONDS = 5
+TONE_HZ, TONE_DB, TONE_SECONDS = 440.0, -20.0, 2.0     # the test tone: its pitch, its peak in dBFS, its length
+TONE_FADE = 0.01            # seconds of fade in and out, so the tone starts and ends without a click
+TONE_FROM, TONE_TO = 0.7, 1.9   # the steady part of a test tone's recording, in seconds: past the lead and
+                                # a delay up to 0.4 s, and before the tone ends
+HUM_HZ = 60.0
+LOUD_DB = 6.0               # a test tone that comes back more than this over what was sent: the loop is too loud
+SINE_RMS_DB = 3.01          # a sine's peak over its RMS
 RAISED = {"probe": "delay", "hiz": "gain", "calibrate": "level"}  # the failed check a job that raised keeps
 COLOURS = ((90, 200, 240), (240, 140, 60), (200, 110, 230), (110, 220, 140), (240, 90, 120))
 DI_COLOUR, REF_COLOUR = (160, 160, 160), (240, 200, 60)
@@ -136,6 +143,11 @@ LATE = "%s %s landed %.2f s late"
 CHANGED_TAKE = "the scratch slot changed during the take: measure again"
 MISSED = "%s %s at %.1f s did not land: measure again"
 DROPPED = "the sound devices lost %d blocks of audio during the take: %s again"
+TONE_WORKS = "the tone came back at %+.1f dB: the loop works"
+TONE_NOTHING = "nothing came back: check the aux cable, the pedal output, and that channel's monitor knob"
+TONE_LOUD = ("it came back %+.1f dB louder than sent: turn that channel's monitor knob down to where the loop is near "
+             "0 dB")
+TONE_NOISE = "noise at %.0f dBFS: turn the guitar volume to 0"
 GAIN_RANGE = ("%s comes back %+.0f dB from the DI, past the 20 dB the playback gain makes up: turn that mixer "
               "channel %s, then try again")
 
@@ -619,6 +631,14 @@ class LevelMatch:
                 raise PedalError(HIZ_SWAP)
         return self._start("hiz", None, "calibrate", self._loop(), self._hiz)
 
+    def tone(self):
+        """Play a test tone through the loop and say which half of it is broken (an LmJob; result LmTone).
+        Swap: through the DI patch. Split: through the Empty patch at patch volume 100. It needs no cable,
+        no probe and no queue, and it changes nothing in the rig."""
+        with self._lock:
+            self._ready()
+        return self._start("tone", None, None, self._loop(), self._tone)
+
     def calibrate(self, clip=None, start_s=5.0, seconds=15.0, solve=None):
         """Play a DI excerpt through the loop and solve the playback gain or the recorder offset (an LmJob;
         result LmCalibration). clip defaults to the newest clip of the rig's setup; seconds 0 plays to its
@@ -830,6 +850,34 @@ class LevelMatch:
             self._changed(None)
         return {"delay_ms": _r2(np.median([lag for _, lag in back]) / RATE * 1000), "gain_db": gain_db,
                 "levels": [level for level, _ in played], "checks": checks, "passed": passed}
+
+    def _tone(self, job, loop):
+        """The silence first, for the noise and the 60 Hz hum, then 2 s of 440 Hz at -20 dBFS peak. The return is
+        read on its steady part, as the 440 Hz sine in it, so noise and hum barely move it. The verdict names the
+        first thing wrong: nothing came back, then too loud (or clipped), then noise. Nothing is stored."""
+        from . import sound
+        with self._lock:
+            split = self.session["rig"]["setup"] == "split"
+        self._progress(job, "putting the %s on the scratch slot" % ("Empty patch" if split else "DI patch"))
+        self._push(self._empty(100) if split else self._di_patch(), "the patch the test tone plays through")
+        silence = self._silence(job, loop)
+        self._progress(job, "playing the test tone")
+        rec = loop.playrec(_tone(), lead=LEAD, tail=TAIL, stop=self._halt)
+        self._halted()
+        steady, quiet = rec[int(TONE_FROM * RATE):int(TONE_TO * RATE)], silence[:int((TONE_TO - TONE_FROM) * RATE)]
+        back_db, noise_db = _r2(sound.sine_db(steady, TONE_HZ)), _r2(sound.rms_db(silence))
+        gain_db, clipped, passed = _r2(back_db - TONE_DB), sound.clipped(rec), False
+        if back_db - sound.sine_db(quiet, TONE_HZ) < BACK_DB:
+            verdict = TONE_NOTHING
+        elif gain_db > LOUD_DB or clipped:
+            verdict = TONE_LOUD % gain_db
+        elif noise_db > NOISE_DB:
+            verdict = TONE_NOISE % noise_db
+        else:
+            verdict, passed = TONE_WORKS % gain_db, True
+        return {"sent_db": TONE_DB, "back_db": back_db, "gain_db": gain_db, "noise_db": noise_db,
+                "hum_db": _r2(sound.sine_db(silence, HUM_HZ) - SINE_RMS_DB), "clipped": clipped, "verdict": verdict,
+                "passed": passed}
 
     def _calibrate(self, job, loop, clip, di, sent, solve):
         import numpy as np
@@ -1792,6 +1840,17 @@ def _chirp(level_db):
     rate = np.log(5000 / 150) / t[-1]
     x = np.sin(2 * np.pi * 150 * (np.exp(rate * t) - 1) / rate) * np.hanning(len(t))
     return x / np.max(np.abs(x)) * 10 ** (level_db / 20)
+
+
+def _tone():
+    """The test tone: TONE_SECONDS of TONE_HZ peaking at TONE_DB dBFS, faded in and out over TONE_FADE s."""
+    import numpy as np
+    n, fade = int(TONE_SECONDS * RATE), int(TONE_FADE * RATE)
+    x = np.sin(2 * np.pi * TONE_HZ * np.arange(n) / RATE) * 10 ** (TONE_DB / 20)
+    ramp = np.linspace(0.0, 1.0, fade)
+    x[:fade] *= ramp
+    x[-fade:] *= ramp[::-1]
+    return x
 
 
 def _gained(x, gain_db):

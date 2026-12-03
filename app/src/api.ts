@@ -302,7 +302,7 @@ export type LmSource = "app" | "claude";
 export type LmStepKey = "di" | "calibrate" | "baseline" | "propose" | "versions" | "approve" | "save";
 export type LmStepStatus = "todo" | "doing" | "done" | "skipped";
 export type LmPatchStatus = "todo" | "working" | "approved" | "saved" | "removed";
-export type LmJobKind = "probe" | "hiz" | "calibrate" | "record" | "measure" | "listen";
+export type LmJobKind = "probe" | "hiz" | "tone" | "calibrate" | "record" | "measure" | "listen";
 export type LmNoteKind = "proposal" | "finding" | "question" | "note";
 export type LmDecisionKind = "approve" | "deny" | "remove" | "note";
 
@@ -518,6 +518,17 @@ export interface LmHiz {
   passed: boolean;
 }
 
+export interface LmTone {
+  sent_db: number; // the 440 Hz tone's peak as sent: -20 dBFS
+  back_db: number; // the 440 Hz sine's peak in the return's steady part, dBFS
+  gain_db: number; // back_db - sent_db
+  noise_db: number; // the RMS of 3 s of silence, dBFS
+  hum_db: number; // the 60 Hz hum in that silence, dBFS as the RMS of a sine
+  clipped: number;
+  verdict: string; // which half of the loop is broken, or that it works
+  passed: boolean; // the loop works
+}
+
 export interface LmCalibration {
   clip: string;
   solve: "gain" | "offset"; // always "offset" on the split rig
@@ -708,6 +719,7 @@ export const api = {
   lmSetPatch: (id: string, req: LmPatchRequest) => call<LmPatch>("PUT", `/api/levelmatch/patches/${encodeURIComponent(id)}`, req),
   lmProbe: () => call<LmJob>("POST", "/api/levelmatch/probe", {}),
   lmHiz: () => call<LmJob>("POST", "/api/levelmatch/hiz", {}),
+  lmTone: () => call<LmJob>("POST", "/api/levelmatch/tone", {}),
   lmCalibrate: (req: LmCalibrateRequest = {}) => call<LmJob>("POST", "/api/levelmatch/calibrate", req),
   lmRecord: (req: LmRecordRequest) => call<LmJob>("POST", "/api/levelmatch/record", req),
   lmMeasure: (id: string, req: LmMeasureRequest = {}) => call<LmJob>("POST", `/api/levelmatch/patches/${encodeURIComponent(id)}/measure`, req),

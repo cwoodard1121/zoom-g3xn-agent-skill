@@ -525,6 +525,14 @@ def level_match_hiz(wait: bool = True) -> dict:
 
 
 @server.tool()
+def level_match_tone(wait: bool = True) -> dict:
+    """A 2 s test tone (440 Hz, -20 dBFS peak) through the loop. verdict says which half of the loop is
+    broken: nothing came back (the aux cable, the pedal output or the monitor knob), too loud (the monitor
+    knob), or noise (the guitar volume). It needs no cable, no probe and no queue, and changes nothing."""
+    return _lm_wait(_lm("POST", "/tone", {}), wait)
+
+
+@server.tool()
 def level_match_record(clip: str, song: str = "", patch: str = "", replace: bool = False, wait: bool = False) -> dict:
     """Record a DI clip: Cameron plays the song's part dry. Guitar volume at 9. The take starts when he
     plays and ends after 10 s of quiet. patch ("p107") gives the patch this DI; the split rig needs it.
