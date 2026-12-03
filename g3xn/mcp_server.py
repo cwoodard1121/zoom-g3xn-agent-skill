@@ -36,7 +36,19 @@ a patch, or says to save over it, save over it (replace=true): the old patch is 
 pick a slot that holds a patch on your own; pick an Empty one or ask. Knob values are the raw numbers the pedal stores; each
 result also has `shown`, the text on the pedal's screen, which is what the user sees.
 Gigs saved in the g3xn app: saved_gigs, get_gig, edit_gig (one change to every song; preview
-first), load_saved_gig, and check_gig to find and undo changes made on the pedal during a show."""
+first), load_saved_gig, and check_gig to find and undo changes made on the pedal during a show.
+Level match (the app's Levels screen) walks Cameron's patches in order: the reference (UTB), then the
+gig's songs, then his other patches. Each patch gets a DI recording, a measure of each version, his
+approval, then a save. Cameron sets the rig on the screen: the setup switch (One cable or Two channels)
+and the Guitar in and Aux in buttons. Ask him to press them: no tool sets them. The Two channels rig
+needs a one-time Hi-Z gain (level_match_hiz). Change one or two knobs per version, and say each change
+in the pedal's words. Keep the level equal while Cameron judges tone. Play the whole take with its
+stomps, and let him judge the stomped part last. Call level_match_decisions before each new version, and
+save only what he approved. Read the PNG paths in a measure to see the waveform and the EQ. On the split
+rig Cameron plays dry and stomps the song's switches. Read the logged stomps back to him before the first
+measure. Past patch volume 120, raise a level effect after the amp (OutputBST, Gt GEQ 7 VOL or the amp's
+VOL). Never add gain before the amp. Keep compression light and per song: no heavy squash with make-up
+gain."""
 
 DAEMON_FILE = os.path.join(os.path.expanduser("~"), ".g3xn", "daemon.json")
 GIGS_FOLDER = gig.FOLDER    # the app's saved gigs (G3Xn); the bass pedal keeps its own
@@ -392,6 +404,196 @@ def tuner(seconds: float = 8.0) -> dict:
     """Turn on the tuner for a few seconds while the user plays a string; returns the notes seen and
     how far off they were (meter: negative = flat, 0 = in tune, positive = sharp)."""
     return _pedal(lambda p: service.tuner(p, seconds), "POST", "/api/tuner/read", {"seconds": seconds})
+
+
+# --- level match (only through the app) ---
+
+WAIT_POLL = 1.0         # seconds between two looks at a running job
+WAIT_SECONDS = 270      # a waiting tool gives up before the 300 s MCP timeout
+NO_APP = "level match runs inside the g3xn app: start it (g3xn-app or g3xn-daemon) and try again"
+
+
+def _lm(method, path, body=None):
+    """Call /api/levelmatch<path> on the running app. Without it: {"error": NO_APP}."""
+    return _pedal(lambda _: {"error": NO_APP}, method, "/api/levelmatch" + path, body, needs_pedal=False)
+
+
+def _patch_path(patch, rest=""):
+    return "/patches/" + urllib.parse.quote(patch, safe="") + rest
+
+
+def _poll(until):
+    """GET the job every WAIT_POLL seconds until until(reply) is true, an error comes back or WAIT_SECONDS
+    pass. Returns the last reply."""
+    deadline = time.monotonic() + WAIT_SECONDS
+    while True:
+        reply = _lm("GET", "/job")
+        if "error" in reply or until(reply) or time.monotonic() >= deadline:
+            return reply
+        time.sleep(WAIT_POLL)
+
+
+def _lm_wait(started, wait=True):
+    """A job a tool just started. With wait: its result once it ends, or {"error"} when it failed, or
+    {"job", "waiting"} when it still runs after WAIT_SECONDS. Without wait: the job."""
+    if not wait or "error" in started:
+        return started
+
+    def ended(reply):
+        return reply["last"] is not None and reply["last"]["job"]["id"] == started["id"]
+    reply = _poll(ended)
+    if "error" in reply:
+        return reply
+    if not ended(reply):
+        return {"job": reply["job"], "waiting": "still running: call level_match_job(wait=true)"}
+    last = reply["last"]
+    return {"error": last["error"]} if last["error"] else last["result"]
+
+
+def _given(**fields):
+    """The fields that are not None: what a tool sends, so the rest keep their value."""
+    return {k: v for k, v in fields.items() if v is not None}
+
+
+@server.tool()
+def level_match_status(patch: str = "") -> dict:
+    """Level match as the Levels screen shows it. No patch: the rig, the cable, the job, the queue (each
+    patch's plan and status), the DI clips and the reference. rig.setup says which rig: swap (One cable)
+    or split (Two channels). With a patch id ("p107"): that patch's versions with their measures,
+    listens, notes and decisions."""
+    return _lm("GET", _patch_path(patch) if patch else "")
+
+
+@server.tool()
+def level_match_setup(backup: str = "", gig: str = "", output_device: str = "", input_device: str = "",
+                      playback_gain_db: float | None = None, replace: bool = False) -> dict:
+    """Set the sound devices and start the walk-through. output_device and input_device are part of a
+    device's name ("BenQ", "Rocksmith"). backup is a backup folder's name or path, and gig a saved gig's
+    id: the queue is the reference, the gig's songs in set order, then the backup's other patches. A
+    walk-through with work in it needs replace=true. Ask Cameron to press Guitar in or Aux in.
+    playback_gain_db is for the swap rig: the split rig takes its playback gain from the Hi-Z gain."""
+    rig = _given(output=output_device or None, input=input_device or None, playback_gain_db=playback_gain_db)
+    if rig:
+        reply = _lm("PUT", "/rig", rig)
+        if "error" in reply or not backup:
+            return reply
+    if backup:
+        return _lm("POST", "/queue", {"backup": backup, "gig": gig or None, "replace": replace})
+    return _lm("GET", "")
+
+
+@server.tool()
+def level_match_patch(patch: str, song: str | None = None, clip: str | None = None, start_s: float | None = None,
+                      seconds: float | None = None, stomp_effects: list[str] | None = None,
+                      stomps: list[dict] | None = None, target_slot: int | None = None, show: bool = True) -> dict:
+    """Change a walk-through patch. Arguments left out keep their value. clip is the DI it plays (""
+    for none). start_s and seconds pick the excerpt (seconds 0: to the clip's end). stomp_effects are
+    the effects Cameron stomps in the song. stomps are typed stomps, [{"at_s", "effect", "on"}], when
+    the recording logged none. target_slot is the slot it saves to (0 for none). show: the Levels
+    screen shows this patch."""
+    body = _given(song=song, clip=clip, start_s=start_s, seconds=seconds, stomp_effects=stomp_effects,
+                  stomps=stomps, target_slot=target_slot)
+    if clip == "":
+        body["clip"] = None
+    if target_slot == 0:
+        body["target_slot"] = None
+    return _lm("PUT", _patch_path(patch), dict(body, current=show))
+
+
+@server.tool()
+def level_match_check(kind: str = "calibrate", clip: str = "", start_s: float = 5.0, seconds: float = 15.0,
+                      solve: str = "", wait: bool = True) -> dict:
+    """Check the loop. kind "probe": test chirps for the delay, gain, noise, hum and echo, with the aux
+    in. kind "calibrate": play a DI excerpt (clip, from start_s for seconds; seconds 0 to its end) and
+    solve the playback gain (solve "gain", the swap rig) or the recorder offset (solve "offset": after
+    the monitor dial moved, and always on the split rig). Measure waits for a passing calibrate."""
+    if kind == "probe":
+        started = _lm("POST", "/probe", {})
+    elif kind == "calibrate":
+        started = _lm("POST", "/calibrate", {"clip": clip or None, "start_s": start_s, "seconds": seconds,
+                                             "solve": solve or None})
+    else:
+        return {"error": "kind is probe or calibrate"}
+    return _lm_wait(started, wait)
+
+
+@server.tool()
+def level_match_hiz(wait: bool = True) -> dict:
+    """The split rig's one-time Hi-Z gain: chirps from the aux into the Hi-Z channel set the playback
+    gain. Start it only after Cameron says the aux is in the Hi-Z channel."""
+    return _lm_wait(_lm("POST", "/hiz", {}), wait)
+
+
+@server.tool()
+def level_match_record(clip: str, song: str = "", patch: str = "", replace: bool = False, wait: bool = False) -> dict:
+    """Record a DI clip: Cameron plays the song's part dry. Guitar volume at 9. The take starts when he
+    plays and ends after 10 s of quiet. patch ("p107") gives the patch this DI; the split rig needs it.
+    A clip name that exists needs replace=true. Without wait it returns the job at once: tell Cameron
+    to play, then call level_match_job(wait=true)."""
+    return _lm_wait(_lm("POST", "/record", {"clip": clip, "song": song, "patch": patch or None,
+                                            "replace": replace}), wait)
+
+
+@server.tool()
+def level_match_listen(patch: str, version: int | None = None, seconds: float = 60.0, wait: bool = True) -> dict:
+    """Record Cameron playing live through a version (default the newest) for up to `seconds`, and
+    measure his take. The swap rig only, with the guitar in."""
+    return _lm_wait(_lm("POST", _patch_path(patch, "/listen"), _given(version=version, seconds=seconds)), wait)
+
+
+@server.tool()
+def level_match_measure(patch: str, version: int | None = None, from_version: int | None = None,
+                        changes: list[dict] | None = None, volume: int | None = None, tone: dict | None = None,
+                        why: str = "", start_s: float | None = None, seconds: float | None = None,
+                        wait: bool = True) -> dict:
+    """Play the patch's DI through a version and measure the take: loudness, peak, squash, EQ against
+    the DI and the reference, with paths to a waveform PNG and an EQ PNG. version measures that version
+    again. A new version: from_version (default the newest) with changes (as tweak's: {"effect",
+    "knob", "value"} or {"effect", "on"}) and volume, or a whole tone. why says the change in the
+    pedal's words. start_s and seconds pick another excerpt."""
+    body = _given(version=version, from_version=from_version, changes=changes, volume=volume, tone=tone,
+                  start_s=start_s, seconds=seconds)
+    return _lm_wait(_lm("POST", _patch_path(patch, "/measure"), dict(body, why=why)), wait)
+
+
+@server.tool()
+def level_match_note(patch: str, text: str, kind: str = "note", version: int | None = None) -> dict:
+    """A note on a patch, shown on the Levels screen. kind: "proposal" (the tone you plan, before the
+    first new version), "finding", "question" or "note"."""
+    return _lm("POST", _patch_path(patch, "/notes"), {"text": text, "kind": kind, "version": version})
+
+
+@server.tool()
+def level_match_decisions(since: float = 0.0, patch: str = "") -> dict:
+    """Cameron's decisions newer than `since`, across the walk-through or for one patch, oldest first.
+    Pass the reply's `now` as `since` next time. Call it before each new version."""
+    return _lm("GET", "/decisions?" + urllib.parse.urlencode({"since": since, "patch": patch}))
+
+
+@server.tool()
+def level_match_decide(patch: str, decision: str, version: int | None = None, text: str = "") -> dict:
+    """Record a decision: "approve", "deny", "remove" or "note", on a version (default the newest
+    measured). Record only a decision Cameron made. Put his words in text."""
+    return _lm("POST", _patch_path(patch, "/decision"), {"decision": decision, "version": version, "text": text})
+
+
+@server.tool()
+def level_match_save(patch: str, slot: int | None = None, replace: bool = False) -> dict:
+    """Write the approved version into its slot (default its target slot, else the next Empty one) and
+    switch the pedal to it. A slot that holds a patch needs replace=true and the slot named; the old
+    patch is kept in a file. Ask Cameron before you save."""
+    return _lm("POST", _patch_path(patch, "/save"), {"slot": slot, "replace": replace})
+
+
+@server.tool()
+def level_match_job(wait: bool = False, stop: bool = False, keep: bool = True) -> dict:
+    """The job running now and how the last one ended ({job, last}; last.result or last.error). wait:
+    until no job runs. stop: end the running job; keep=true keeps a recording so far."""
+    if stop:
+        reply = _lm("POST", "/job/stop", {"keep": keep})
+        if "error" in reply:
+            return reply
+    return _poll(lambda reply: reply["job"] is None) if wait else _lm("GET", "/job")
 
 
 def main():
