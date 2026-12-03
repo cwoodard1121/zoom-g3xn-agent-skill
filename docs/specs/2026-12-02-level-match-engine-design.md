@@ -256,7 +256,7 @@ Guitar volume 9 is the standard for every recording. A recording waits up to 900
 | `squash.slope` | a straight-line fit of output dB on input dB over 100 ms blocks, input from the sent signal, blocks above max(-50, 95th percentile - 30) |
 | `squash.vs_empty` | the rig's `baseline_slope` divided by `slope`. 1.19 means the patch evens playing out by about 1.2 to 1. With no baseline, `vs_empty` is 1 / `slope` and problem 4 is set |
 | `delay_ms` | the round trip found by FFT cross-correlation over 0 to 300 ms |
-| `drift_ms` | the clock drift: a two-sided alignment of 3 s windows at the start and the end. The search is ± max(20 ms, 0.25 ms per second of excerpt), so 240 s searches ± 60 ms. Above 0.5 ms the take is resampled by linear interpolation before analysis |
+| `drift_ms` | the clock drift. The excerpt's first 20 s line up first. Their lag belongs to their loudness-weighted middle, because drift smears the peak. From there, 1 s windows every 0.5 s are matched one after the other, each to a fraction of a sample (normalised cross-correlation with a parabola through the peak). A straight line through those matches gives where sample 0 sits and how fast the recorder drifts, and the take is read at those positions by linear interpolation. The BenQ and the Rocksmith drift about 120 ppm, and that leaves the take a whole millisecond off the DI without this, so calibrate's null check fails. When under 2 windows match (a heavy patch), the old way runs: 3 s windows at the start and the end, searched ± max(20 ms, 0.25 ms per second of excerpt). `clipped` and `peak_raw_db` read the recording itself, not the take, because reading between samples pulls a peak that only just touches full scale under it |
 | `null_db` | the residual after the best scale of the DI, against the take. Meaningful on the DI patch only |
 | `eq_vs_di` | octave bands 63 Hz to 8 kHz, take against DI, after removing the overall level difference |
 | `spectrum` | Welch power (16384-point Hann, 50 % overlap), smoothed to 1/6 octave on 61 centres `20 * 2**(k/6)`, in dB |
@@ -887,7 +887,7 @@ write_patch(pedal, patch, slot, replace=False)       # write_tone uses it
 2. Cameron switches patch during a measure: every later stomp is skipped, the take is kept, and `problems` says when the pedal left the scratch slot. Nothing is written to the patch he went to.
 3. Nothing returns (aux unplugged, monitor dial at 0): the alignment finds no peak above the noise. The job ends with "nothing came back from the pedal: ...".
 4. The recording side clips: the measure is kept with the problem named, `squash` null, and `eq_vs_di` and `spectrum` marked not valid.
-5. A DI clip shorter than 12 s: no drift check, `drift_ms` 0.
+5. A DI excerpt shorter than 1 s: no drift check, `drift_ms` 0. From 1 s up, the drift is measured.
 6. A version adds or removes an effect that a stomp names: the measure refuses with the `effect_in` text before playing.
 7. Two clients press Measure at once: the second gets 409 busy.
 8. The app switches pedals mid-job: refused. Closing the app mid-job: the job stops and nothing half-written is kept.

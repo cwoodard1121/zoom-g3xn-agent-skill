@@ -520,6 +520,51 @@ class StoreTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_NUMPY, "level match needs numpy: pip install g3xn[levelmatch]")
+class LineUpTest(unittest.TestCase):
+    """_line_up on a loop whose recorder clock drifts, as the BenQ and the Rocksmith do (about 120 ppm on the
+    real rig). Calibrate's null check needs the take within a fraction of a sample of the DI."""
+
+    def check(self, seconds, ppm, null_under):
+        from g3xn import levelmatch, sound
+        sent, rec = lm_fixtures.drifted_loop(seconds, ppm)
+        take, lag, drift = levelmatch._line_up(sent, rec)
+        self.assertEqual(len(take), len(sent))
+        self.assertAlmostEqual(lag, 79 * 48 + 0.3 * RATE * ppm * 1e-6, delta=0.5)   # sample 0, not the head's middle
+        self.assertAlmostEqual(drift, len(sent) * ppm * 1e-6, delta=1.0)
+        self.assertLess(sound.null_db(sent, take), null_under)
+
+    def test_no_drift_lines_up_exactly(self):
+        self.check(15, 0, -45)
+
+    def test_a_drifting_recorder_still_nulls(self):
+        for ppm in (120, -120, 60):
+            with self.subTest(ppm=ppm):
+                self.check(15, ppm, -25)
+
+    def test_a_short_excerpt_drifts_too(self):
+        self.check(4, 120, -20)
+
+    def test_clipping_counts_on_the_recording_not_the_drift_corrected_take(self):
+        import numpy as np
+        from g3xn import levelmatch, sound
+        sent, rec = lm_fixtures.drifted_loop(15, 120)
+        rec = np.clip(rec * 8, -1.0, 1.0)
+        take, lag, drift = levelmatch._line_up(sent * 8, rec)
+        raw = levelmatch._raw_clipping(rec, lag, len(sent), drift)
+        self.assertEqual(raw["clipped"], sound.clipped(rec))
+        self.assertGreater(raw["clipped"], sound.clipped(take))
+        self.assertEqual(raw["peak_raw_db"], 0.0)
+
+    def test_nothing_back_is_refused(self):
+        import numpy as np
+        from g3xn import levelmatch
+        sent, _ = lm_fixtures.drifted_loop(4, 0)
+        with self.assertRaises(ValueError) as ctx:
+            levelmatch._line_up(sent, np.random.default_rng(2).standard_normal(len(sent) + RATE) * 1e-4)
+        self.assertEqual(str(ctx.exception), NOTHING_BACK)
+
+
+@unittest.skipUnless(HAVE_NUMPY, "level match needs numpy: pip install g3xn[levelmatch]")
 @unittest.skipIf(daemon is None, "pip install g3xn[app] to test the pedal worker")
 class EngineTest(unittest.TestCase):
     """The jobs on a started pedal worker, with sound from SimLoop through the virtual pedal. Each job

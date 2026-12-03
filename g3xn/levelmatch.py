@@ -972,7 +972,7 @@ class LevelMatch:
         with self._lock:
             rig = copy.deepcopy(self.session["rig"])
         offset, c = rig["offset_db"], clip["offset_db"]
-        levels = sound.levels(take, offset)
+        levels = dict(sound.levels(take, offset), **_raw_clipping(rec, lag, len(sent), drift))
         squash = (None if levels["clipped"] else
                   sound.squash(di * 10 ** (c / 20), take * 10 ** (offset / 20), rig["baseline_slope"]))
         metrics = dict(levels, vs_di={"level_db": _r2(sound.rms_db(take) + offset - sound.rms_db(di) - c),
@@ -1781,22 +1781,44 @@ def _gain_in_range(gain_db, what):
 
 
 def _line_up(sent, rec):
-    """The take: rec lined up with sent (on its first ALIGN_SECONDS) and cut to its length, with a clock
-    drift over 0.5 ms taken out. (take, lag, drift), lag and drift in samples. ValueError when the take
-    plays no louder than the noise before it: nothing came back."""
+    """The take: rec read at the positions where each sample of sent landed, so the recorder's clock drift is
+    taken out to a fraction of a sample. (take, lag, drift): lag is where sent's sample 0 sits after the lead,
+    drift how many samples rec runs long over sent, both in samples with their fractions. ValueError when the
+    take plays no louder than the noise before it: nothing came back."""
     import numpy as np
 
     from . import sound
+    sent, rec = np.asarray(sent, "float64"), np.asarray(rec, "float64")
     lead, head = int(LEAD * RATE), int(ALIGN_SECONDS * RATE)
     lag = sound.align(np.concatenate([np.zeros(lead), sent[:head]]), rec[:lead + head + int(LEAD * RATE)])
     start = lead + lag
     take = rec[start:start + len(sent)]
     if sound.rms_db(take) < sound.rms_db(rec[:lead]) + TAKE_BACK_DB:
         raise ValueError(NOTHING_BACK)
-    drift = sound.drift(sent, rec[start:])
-    if abs(drift) > 0.0005 * RATE:
-        take = sound.stretch(rec[start:start + len(sent) + int(round(drift))], -drift)[:len(sent)]
-    return np.asarray(take, "float64"), lag, drift
+    # The head's lag is the centre of a peak that drift smears: it belongs to the head's loudness-weighted middle,
+    # not to sample 0. Each window's own lag, fitted to a line, gives where sample 0 sits and how fast rec drifts.
+    power = np.square(sent[:head])
+    centre = float(np.dot(np.arange(len(power)), power) / max(float(np.sum(power)), 1e-30))
+    line = sound.clock_line(sent, rec, start + centre, centre)
+    if line is None:                    # too few windows matched (a heavy patch): the first and last 3 s only
+        drift = sound.drift(sent, rec[start:])
+        if abs(drift) > 0.0005 * RATE:
+            take = sound.stretch(rec[start:start + len(sent) + int(round(drift))], -drift)[:len(sent)]
+        return np.asarray(take, "float64"), lag, drift
+    a, b = line
+    take = np.interp(a + np.arange(len(sent)) * (1 + b), np.arange(len(rec)), rec, right=0.0)
+    return take, a - lead, b * len(sent)
+
+
+def _raw_clipping(rec, lag, length, drift):
+    """{clipped, peak_raw_db} of the recording itself, where the take was cut from it. The take is read between
+    samples to take the drift out, and that pulls a peak that only just touches full scale under it."""
+    import numpy as np
+
+    from . import sound
+    start = max(0, int(np.floor(LEAD * RATE + lag)))
+    raw = rec[start:start + length + int(np.ceil(abs(drift))) + 2]
+    return {"clipped": sound.clipped(raw), "peak_raw_db": _r2(sound.db(np.max(np.abs(raw)))) if len(raw) else -240.0}
 
 
 def _stomped(patch, stomps, until):

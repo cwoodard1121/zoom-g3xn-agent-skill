@@ -135,6 +135,76 @@ def drift(ref, rec, window_s=3.0, search_s=None):
     return (last - first) * len(ref) / (len(ref) - size)     # the window centres sit len - size apart
 
 
+def fine_lag(ref, rec, at, size, guess, pad, least=0.3):
+    """Where ref[at:at + size] best matches rec, as a rec index with its fraction, searched pad samples either
+    way round rec index `guess`. Normalised cross-correlation in either polarity, with a parabola through the
+    peak. With clock drift the answer belongs to the window's centre. None when the search runs off rec, the
+    peak sits on the search's edge, or the match is under `least` (quiet, or not this signal)."""
+    seg = np.asarray(ref[at:at + size], "float64")
+    lo = int(np.floor(guess)) - pad
+    width = 2 * pad + 1
+    if lo < 0 or lo + size + width > len(rec) or not np.any(seg):
+        return None
+    r = np.asarray(rec[lo:lo + size + width], "float64")
+    n = 1 << int(np.ceil(np.log2(len(seg) + len(r))))
+    corr = np.fft.irfft(np.fft.rfft(r, n) * np.conj(np.fft.rfft(seg, n)), n)[:width]
+    total = np.concatenate([[0.0], np.cumsum(np.square(r))])
+    energy = total[size:size + width] - total[:width]
+    match = np.abs(corr) / np.sqrt(np.maximum(energy * np.dot(seg, seg), 1e-30))
+    k = int(np.argmax(match))
+    if match[k] < least or k in (0, width - 1):
+        return None
+    y0, y1, y2 = match[k - 1], match[k], match[k + 1]
+    bend = y0 - 2 * y1 + y2
+    return lo + k + (0.5 * (y0 - y2) / bend if bend < 0 else 0.0)
+
+
+def clock_line(ref, rec, guess, centre, window_s=1.0, max_ppm=600):
+    """How ref maps onto rec when the two clocks drift apart: (a, b), with ref sample n at rec index
+    a + n * (1 + b), each with its fraction. guess: a rec index that ref sample `centre` sits near (within
+    2 ms). Windows of window_s every half window are matched with fine_lag, one after the other out from
+    centre, each searched round where the windows found so far put it. A straight line through the
+    matches, refitted without the ones far off it, gives a and b. None with under 2 matches."""
+    size = min(int(window_s * RATE), len(ref))
+    hop = max(size // 2, 1)
+    starts = list(range(0, len(ref) - size + 1, hop))
+    if not starts:
+        return None
+    first = min(range(len(starts)), key=lambda i: abs(starts[i] + size / 2 - centre))
+    found = {}                                  # window centre in ref: its rec index
+
+    def sweep(order):
+        last = None
+        for i in order:
+            at = starts[i]
+            if last is None:
+                near, pad = guess + (at - centre), int(0.002 * RATE)
+            else:
+                centres = sorted(found)
+                slope = (np.polyfit(centres, [found[c] - c for c in centres], 1)[0] if len(centres) > 1 else 0.0)
+                near = last[1] + (at + size / 2 - last[0]) * (1 + slope) - size / 2
+                pad = 32 + int(abs(at + size / 2 - last[0]) * max_ppm * 1e-6)
+            pos = fine_lag(ref, rec, at, size, near, pad)
+            if pos is not None:
+                found[at + size / 2] = pos + size / 2
+                last = (at + size / 2, pos + size / 2)
+    sweep(range(first, len(starts)))
+    sweep(range(first, -1, -1))
+    if len(found) < 2:
+        return None
+    centres = np.array(sorted(found))
+    lags = np.array([found[c] for c in centres]) - centres
+    keep = np.ones(len(centres), bool)
+    for _ in range(4):
+        b, a = np.polyfit(centres[keep], lags[keep], 1)
+        off = np.abs(lags - (a + b * centres))
+        near = off <= max(1.0, 3 * float(np.median(off[keep])))
+        if near.sum() < 2 or (near == keep).all():
+            break
+        keep = near
+    return float(a), float(b)
+
+
 def stretch(x, extra):
     """x resampled by linear interpolation onto len(x) + extra samples. stretch(take, -drift)
     takes a clock drift out."""
