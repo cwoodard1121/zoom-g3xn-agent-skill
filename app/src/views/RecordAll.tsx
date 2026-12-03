@@ -18,14 +18,17 @@ const hasDi = (p: LmPatchSummary) => p.steps.find((s) => s.key === "di")?.status
 const dbfs = (db: number) => `${db.toFixed(1).replace("-", "−")} dBFS`;
 const by = (song: string, artist: string) => (artist ? `${song} by ${artist}` : song);
 
+const KEPT_OLD = "Record again kept nothing. The old DI stays.";
+
 /** The list with a "Record again" run's songs put in place of the old rows. A new row with no clip
- * (skipped, or nothing kept) leaves the patch's DI as it was, so the old recorded row stays, with the
- * new row's problems under it. */
+ * (skipped, or nothing kept) leaves the patch's DI as it was, so the old recorded row stays, with one
+ * line that says so. */
 function merge(old: LmRecordAll, again: LmRecordAll): LmRecordAll {
   const songs = old.songs.map((s) => {
     const n = again.songs.find((a) => a.pid === s.pid);
     if (!n) return s;
-    return n.clip === null && s.clip !== null ? { ...s, problems: n.problems } : n;
+    if (n.clip !== null || s.clip === null) return n;
+    return s.problems.includes(KEPT_OLD) ? s : { ...s, problems: [...s.problems, KEPT_OLD] };
   });
   const added = again.songs.filter((n) => !old.songs.some((s) => s.pid === n.pid));
   return { ...old, songs: [...songs, ...added] };
