@@ -26,9 +26,9 @@ GIG = {"name": "HALOWEEN",
 
 
 def temp_folder(test):
-    """A temporary folder that goes away when the test ends."""
+    """A temporary folder that goes away when the test (or, given a class, the class) ends."""
     tmp = tempfile.TemporaryDirectory()
-    test.addCleanup(tmp.cleanup)
+    (test.addClassCleanup if isinstance(test, type) else test.addCleanup)(tmp.cleanup)
     return tmp.name
 
 
@@ -41,7 +41,7 @@ def utb():
 
 def backup_folder(test):
     """A backup of 150 NNN_NAME.zptc files: DEMO in 50, UTB in 94, cant stop in 106, AYGBMG in
-    107 and OTHER in 120. Every other slot is Empty."""
+    107 and OTHER in 120. Every other slot is Empty. It goes away with the test or class."""
     folder = temp_folder(test)
     for n in range(1, 151):
         p = utb() if n == 94 else Patch.from_dict(BACKUP[n]) if n in BACKUP else Patch.blank("Empty")

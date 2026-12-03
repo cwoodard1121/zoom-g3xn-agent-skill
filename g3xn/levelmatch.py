@@ -203,6 +203,10 @@ class LevelMatch:
                      for p in patches for d in p["decisions"] if d["at"] > since]
             return copy.deepcopy({"now": now, "decisions": sorted(found, key=lambda d: d["at"])})
 
+    def devices(self):
+        """The WASAPI sound devices to pick from: {outputs, inputs, problem}."""
+        return audio.devices()
+
     def job(self):
         """{job, last}: the job running now, and how the last one ended."""
         with self._lock:
@@ -535,11 +539,12 @@ class LevelMatch:
                 raise PedalError("no Empty slot is left from 2 up: send the slot")
             return free
 
-    def save(self, pid, slot=None, replace=False):
+    def save(self, pid, slot=None, replace=False, check=None):
         """Write pid's approved version into its slot (slot_for) and switch the pedal to it. The version's
         own bytes go in, never the edit buffer, so a replayed stomp is never kept. A slot that holds a
         patch needs replace=True and the slot named; the old patch is kept in <backups>/replaced/. Refused
-        while a job runs."""
+        while a job runs. check(slot) runs once the slot is known, before the write: the daemon refuses
+        a slot that a gig locked for the show holds."""
         with self._lock:
             self._not_busy()
             p = self._find(pid)
@@ -549,6 +554,8 @@ class LevelMatch:
             if replace and slot is None:
                 raise ValueError("send the slot to replace")
             slot = self.slot_for(pid, slot)
+            if check:
+                check(slot)
             patch = self._version_patch(pid, n)
         written = self._pedal("saving %s v%d to slot %d" % (pid, n, slot),
                               lambda pedal: _write_and_select(pedal, patch, slot, replace), touches=[slot])

@@ -11,7 +11,7 @@ Track A ticks its tasks and its side of the interface checklist here. A task is 
 - [x] A3. Pedal-side hooks (`g3xn/daemon.py` worker, `g3xn/sim.py`, `g3xn/service.py`, `tests/test_levelmatch_hooks.py`, `tests/lm_fixtures.py`, 9 tests)
 - [x] A4. The session: queue, plan, notes and decisions (`g3xn/levelmatch.py`, `tests/test_levelmatch.py` StoreTest, 24 tests)
 - [x] A5. The jobs: record, probe, Hi-Z gain, calibrate, measure, listen, save (`tests/test_levelmatch.py` EngineTest, 33 tests)
-- [ ] A6. Daemon routes and the event (`tests/test_levelmatch_daemon.py`, 21 tests)
+- [x] A6. Daemon routes and the event (`tests/test_levelmatch_daemon.py`, 21 tests)
 - [ ] A7. MCP tools and the chat (`tests/test_levelmatch_mcp.py`, 9 tests)
 - [ ] A8. Docs, the extra, the release and the whole suite
 
@@ -19,29 +19,29 @@ Track A ticks its tasks and its side of the interface checklist here. A task is 
 
 A block is ticked here when its Track A route or tool and its named tests are in and green.
 
-- [ ] GET /api/levelmatch
-- [ ] GET /api/levelmatch/devices
-- [ ] PUT /api/levelmatch/rig
-- [ ] POST /api/levelmatch/queue
-- [ ] GET /api/levelmatch/decisions?since=&patch=
-- [ ] GET /api/levelmatch/patches/{id}
-- [ ] PUT /api/levelmatch/patches/{id}
-- [ ] POST /api/levelmatch/probe
-- [ ] POST /api/levelmatch/hiz
-- [ ] POST /api/levelmatch/calibrate
-- [ ] POST /api/levelmatch/record
-- [ ] POST /api/levelmatch/patches/{id}/measure
-- [ ] POST /api/levelmatch/patches/{id}/listen
-- [ ] POST /api/levelmatch/patches/{id}/notes
-- [ ] POST /api/levelmatch/patches/{id}/decision
-- [ ] POST /api/levelmatch/patches/{id}/save
-- [ ] GET /api/levelmatch/job
-- [ ] POST /api/levelmatch/job/stop
-- [ ] GET /api/levelmatch/patches/{id}/wave?version=&listen=&columns=
-- [ ] GET /api/levelmatch/patches/{id}/spectrum?versions=1,3
-- [ ] POST /api/mode (changed)
-- [ ] The pedal routes in spec Threads rule 9 (changed)
-- [ ] event {"type": "levelmatch", "kind": "job" | "level" | "changed" | "done", ...}
+- [x] GET /api/levelmatch
+- [x] GET /api/levelmatch/devices
+- [x] PUT /api/levelmatch/rig
+- [x] POST /api/levelmatch/queue
+- [x] GET /api/levelmatch/decisions?since=&patch=
+- [x] GET /api/levelmatch/patches/{id}
+- [x] PUT /api/levelmatch/patches/{id}
+- [x] POST /api/levelmatch/probe
+- [x] POST /api/levelmatch/hiz
+- [x] POST /api/levelmatch/calibrate
+- [x] POST /api/levelmatch/record
+- [x] POST /api/levelmatch/patches/{id}/measure
+- [x] POST /api/levelmatch/patches/{id}/listen
+- [x] POST /api/levelmatch/patches/{id}/notes
+- [x] POST /api/levelmatch/patches/{id}/decision
+- [x] POST /api/levelmatch/patches/{id}/save
+- [x] GET /api/levelmatch/job
+- [x] POST /api/levelmatch/job/stop
+- [x] GET /api/levelmatch/patches/{id}/wave?version=&listen=&columns=
+- [x] GET /api/levelmatch/patches/{id}/spectrum?versions=1,3
+- [x] POST /api/mode (changed)
+- [x] The pedal routes in spec Threads rule 9 (changed)
+- [x] event {"type": "levelmatch", "kind": "job" | "level" | "changed" | "done", ...}
 - [ ] MCP level_match_status
 - [ ] MCP level_match_setup
 - [ ] MCP level_match_patch
@@ -99,3 +99,10 @@ A block is ticked here when its Track A route or tool and its named tests are in
 39. A5, texts the spec does not give: "solve is gain or offset", "start_s is past the end of %s (%.1f s)", "%s has no listen %d", "a knob change needs a value: %r", and the passed and failed texts of the delay, gain, echo, clipping, marker, mute, level, response, null and snr checks.
 40. A5, extra names: `sound.echo_db(ref, rec)` and `sound.tones(x)` for the probe's echo and hum, and `audio.TOO_HOT`, the text that `_padded` and the engine both give for a playback that clips.
 41. A5, tests. The split tests play the synthetic DI 6 dB softer: `split_first()` halves it, and so does test 29. The tests' Hi-Z channel adds 6 dB, and the DI's 0.5 peak would then read as clipped.
+42. A6, save and the gig lock. `LevelMatch.save` takes `check(slot)`, and the daemon passes its gig lock check. It runs after the busy, approved and replace checks and after `slot_for`. So the lock check reads the slot that is really written, and busy still comes first.
+43. A6, `/api/tuner/read` also answers 409 busy during a job. The spec lists `/api/tuner` only. The tuner mutes the pedal, so a tuner read during a take spoils the take.
+44. A6, `Backups._path_of` is now the public `Backups.folder(name)`. The queue route uses its name checks for a backup's name and takes an absolute path as it is. Any other name answers 400 "there's no backup folder 'NAME'".
+45. A6, `PUT /patches/{id}`: a null field other than `clip` and `target_slot` counts as left out.
+46. A6, a text the spec does not give: "versions is a list of version numbers: versions=1,3", for a spectrum `versions` that is not a list of numbers.
+47. A6, the daemon's `playing()` and the engine's `heard()` share one helper, `tried(view, source, reason, merge)`. `source_of(request)` reads the `x-g3xn-source` header. `heard()` posts `tried` to the event loop, so live and history events leave in order.
+48. A6, tests. `lm_fixtures.temp_folder` and `backup_folder` also take a test class, so a class's daemon and backup last for the class. `RoutesTest` starts a daemon per test, so the cable starts unsaid in each. `test_rig_and_cable` also checks `GET /devices` on the fake module. `BusyRoutesTest` plays a 30 s synthetic DI at real time and stops the listen after each test. The tests' daemons get footswitches that list no MIDI inputs.

@@ -52,7 +52,7 @@ class Backups:
 
     def slot(self, name, n):
         """The raw patch slot `n` held in backup `name`."""
-        path = self._path_of(name)
+        path = self.folder(name)
         data = self._load(path).get(n)
         if data is None:
             raise KeyError("backup %s has no slot %d" % (name, n))
@@ -83,7 +83,8 @@ class Backups:
         rel = os.path.relpath(path, self.root)
         return rel.replace(os.sep, "/")
 
-    def _path_of(self, name):
+    def folder(self, name):
+        """The folder of backup `name`, as history() lists it. KeyError when there is no such backup."""
         parts = name.split("/")
         if not 1 <= len(parts) <= 2 or (len(parts) == 2 and parts[0] != "auto") or any(p in ("", ".", "..") for p in parts):
             raise KeyError("no backup called %s" % name)
