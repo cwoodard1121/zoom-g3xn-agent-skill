@@ -85,7 +85,7 @@ The phone gets nothing until you set an ntfy topic. Put it in `~/.g3xn/notify.js
 {"ntfy": {"server": "https://ntfy.sh", "topic": "your-topic", "token": ""}}
 ```
 
-Or set `G3XN_NTFY_TOPIC` (with `G3XN_NTFY_SERVER` and `G3XN_NTFY_TOKEN` if you need them). Put `"phone": false` or `"desktop": false` in `notify.json` to turn one off. `G3XN_NOTIFY=off` turns both off. `G3XN_NOTIFY=phone` or `G3XN_NOTIFY=desktop` keeps only that one. Only the desktop app (`g3xn.exe`) shows the Windows notification. `g3xn-app` and a browser tab do not.
+Or set `G3XN_NTFY_TOPIC` (with `G3XN_NTFY_SERVER` and `G3XN_NTFY_TOKEN` if you need them). g3xn also reads the ntfy section of the `config.json` that `NOTIFY_CONFIG` names. Put `"phone": false` or `"desktop": false` in `notify.json` to turn one off. `G3XN_NOTIFY=off` turns both off. `G3XN_NOTIFY=phone` or `G3XN_NOTIFY=desktop` keeps only that one. Only the desktop app (`g3xn.exe`) shows the Windows notification. `g3xn-app` and a browser tab do not.
 
 ### Download
 
@@ -98,7 +98,7 @@ g3xn.exe --guitar  start on the G3Xn
 g3xn.exe --sim     try it with no pedal plugged in
 ```
 
-A release built from this version includes level match. Push to talk is not in the zip. For push to talk, run the app from source with the `voice` extra.
+Level match and the notifications are in the releases after 0.3.1. The 0.3.1 zip has neither. Push to talk is not in the zip. For push to talk, run the app from source with the `voice` extra.
 
 ### Run it from source
 
@@ -136,28 +136,30 @@ Level match makes every patch as loud as your reference patch, so the set stays 
 
 ### The loop
 
-A cable takes the computer's audio output into the pedal input. The pedal output goes into a recorder input on the computer, such as a USB audio interface. Pick both sound devices in the rig bar at the top of the Levels page.
+A cable takes the computer's audio output into the pedal input. The pedal output goes into a recorder input on the computer, such as a USB audio interface. Open the Aux in page on Levels. Pick both sound devices under **Output** and **Input**.
 
 ### The two rigs
 
-**One cable** uses one pedal input for both jobs. The guitar goes in to record a DI. The aux cable from the computer goes in to play it back. Press **Guitar in** or **Aux in** each time you move the cable. **Two channels** puts the guitar in a Hi-Z mixer channel. The aux cable stays in the pedal input, so nothing moves. Set its playback level once: press **Hi-Z gain** with the aux in the Hi-Z channel, or calibrate with **Gain**.
+The **One cable** and **Two channels** switch is on the Aux in page too. **One cable** uses one pedal input for both jobs. The guitar goes in to record a DI. The aux cable from the computer goes in to play it back. Each time you move the cable, press the **Guitar in** or **Aux in** button in the cable line at the top of the page. **Two channels** puts the guitar in a Hi-Z mixer channel. The aux cable stays in the pedal input, so nothing moves. Set its playback level once: press **Hi-Z gain** with the aux in the Hi-Z channel, or calibrate with **Gain**.
 
 ### The steps
 
+Levels has two pages. Guitar in records the DIs. Aux in plays them through the pedal and measures.
+
 1. Build the queue. Pick a backup and a gig, then press **Build the queue**. The queue starts with the reference, then the songs of the gig in set order, then your other patches.
-2. Probe the loop. With the aux in, press **Probe**. **Test tone** plays a 440 Hz tone through the pedal and says which half of the loop is broken. On the Two channels rig, turn the guitar volume to 0 while the pedal plays.
-3. Record a DI. With the guitar in, set the guitar volume to 9 and press **Record DI**.
-4. Calibrate. With the aux in, press **Calibrate**. It plays the DI through the loop and solves the playback gain. After that, calibrate with **Offset** when the monitor level changes.
-5. Measure. **Play through** plays the DI through a version and shows the numbers against the reference.
-6. Match. Claude proposes new versions in the chat. Press **Approve**, then **Save to slot**. A slot that holds a patch needs **Save over**, and the old patch goes to a file.
+2. On the Aux in page, probe the loop. With the aux in, press **Probe**. **Test tone** plays a 440 Hz tone through the pedal and says which half of the loop is broken. On the Two channels rig, turn the guitar volume to 0 while the pedal plays.
+3. On the Guitar in page, record a DI. With the guitar in, set the guitar volume to 9 and press **Record DI**.
+4. On the Aux in page, calibrate. With the aux in, press **Calibrate**. It plays the DI through the loop and solves the playback gain. After that, calibrate with **Offset** when the monitor level changes.
+5. On the Aux in page, measure. **Play through** plays the DI through a version and shows the numbers against the reference.
+6. On the Aux in page, match. Claude proposes new versions in the chat. Press **Approve**, then **Save to slot**. A slot that holds a patch needs **Save over**, and the old patch goes to a file.
 
 ### Record all
 
-Record all records a DI for every song in one go, with the guitar in. Press **Record all songs** on the Levels page. The Record all page lists the songs that have no DI yet. Tick the box below the list to also record the songs that have a DI already. Set the take length (30 s at first) and the lead-in (6 s at first), then press the **Start** button.
+Record all records a DI for every song in one go, with the guitar in. Press **Record all songs** on the Guitar in page of Levels. The Record all page lists the songs that have no DI yet. Tick the box below the list to also record the songs that have a DI already. Set the take length (30 s at first) and the lead-in (6 s at first), then press the **Start** button.
 
 For each song, the lead-in counts down first. The take starts at your first note and runs for the take length. Then the next song comes up. **Skip this song** ends a song early and keeps nothing. **Start this song again** records the song again. During a lead-in, the same button records the song before. **Stop** keeps the songs already done and drops the take in progress. A take that peaks over −1 dBFS is too hot, and the page says so. After a run, **Record again** records one song again.
 
-The session lives in `~/.g3xn/levelmatch`: the DIs, the takes, every version and the plots. From source, install level match with the `levelmatch` extra:
+The session lives in `~/.g3xn/levelmatch`, and in `~/.g3xn/b1xfour/levelmatch` on the bass. It holds the DIs, the takes, every version and the plots. From source, install level match with the `levelmatch` extra:
 
 ```bash
 pip install -e ".[app,levelmatch]"
