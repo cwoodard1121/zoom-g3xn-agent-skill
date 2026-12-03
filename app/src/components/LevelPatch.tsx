@@ -1,12 +1,13 @@
-// One patch of the walk-through: where it comes from and where it goes, the plan's seven steps,
-// its DI and the versions played through the pedal, players for the DI and every take, the waveform,
+// One patch of the walk-through, as a card beside the song table: where it comes from and where it goes,
+// the plan's seven steps, its DI and the versions played through the pedal, players for the DI and every take, the waveform,
 // the spectra and the numbers, the notes, and the decision bar that approves and saves.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type {
-  LevelMatch, LmClip, LmDecisionKind, LmDelta, LmMetrics, LmPatch, LmPatchRequest, LmReference, LmSpectrum, LmWave,
+  LevelMatch, LmClip, LmDecisionKind, LmDelta, LmMetrics, LmPatch, LmPatchRequest, LmPatchStatus, LmReference, LmSpectrum, LmWave,
 } from "../api";
 import { usePedal } from "../pedal";
+import { Icon } from "./Icon";
 import { cableWhy, clipLabel, clock, signed } from "./LevelRig";
 import { SpectrumView } from "./SpectrumView";
 import { WaveView } from "./WaveView";
@@ -14,6 +15,11 @@ import { WaveView } from "./WaveView";
 const COLUMNS = 1200; // waveform columns
 const CLIP_NAME = /^[a-z0-9][a-z0-9-]{0,59}$/;
 export const STATUS = { todo: "To do", working: "Working", approved: "Approved", saved: "Saved", removed: "Removed" } as const;
+/** Each status as a dot: a ring waits for a last step, a filled dot is done. */
+export const STATUS_DOT: Record<LmPatchStatus, string> = {
+  todo: "dot ring idle", working: "dot accent", approved: "dot ring", saved: "dot ok", removed: "dot",
+};
+const PILL: Record<LmPatchStatus, string> = { todo: "", working: " accent", approved: " ok", saved: " ok", removed: "" };
 const SAID = {
   proposal: "Proposal", finding: "Finding", question: "Question", note: "Note",
   approve: "Approved", deny: "Denied", remove: "Removed",
@@ -118,7 +124,7 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
     };
   }, [id, shownKey, measuredKey, referenceAt, side]);
 
-  if (!patch) return <p className="empty">Reading the patch…</p>;
+  if (!patch) return <p className="card lv-patch lv-wait">Reading the patch…</p>;
 
   const { rig } = lm;
   const split = rig.setup === "split";
@@ -207,30 +213,46 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
     ...patch.decisions.map((d) => ({ ...d, said: SAID[d.decision] })),
   ].sort((a, b) => b.at - a.at);
 
+  // The plan as one line: the step that is going on, else the next one to do.
+  const stepAt = patch.steps.findIndex((s) => s.status === "doing");
+  const nextAt = stepAt >= 0 ? stepAt : patch.steps.findIndex((s) => s.status === "todo");
+  const planText = nextAt >= 0 ? `Step ${nextAt + 1} of ${patch.steps.length} · ${patch.steps[nextAt].label}` : "Every step is done";
+  const waveTake = waveVersion !== null && !!version?.measure;
+  const noteMeta = (f: { version: number | null; source: string; at: number }) =>
+    [f.version !== null ? `v${f.version}` : null, f.source === "claude" ? "Claude" : "You", clock(f.at)].filter(Boolean).join(" · ");
+
   return (
-    <section className="lm-patch" aria-label={patch.song || patch.name}>
-      <header className="lm-head">
-        <h2>{patch.song || patch.name}</h2>
-        <p>
-          {patch.song && <span className="lm-name">{patch.name}</span>}
-          <span className="badge">{STATUS[patch.status]}</span>
+    <section className="card lv-patch" aria-label={patch.song || patch.name}>
+      <header className="lv-patch-head">
+        <div className="lv-patch-title">
+          <h2>{patch.song || patch.name}</h2>
+          <span className={`pill${PILL[patch.status]}`}>
+            <span className={STATUS_DOT[patch.status]} aria-hidden="true" />
+            {STATUS[patch.status]}
+          </span>
+          <span className="spacer" />
+          {version && <span className="mono mini">DSP {version.tone.dsp_percent.toFixed(1)}%</span>}
+        </div>
+        <p className="mini lv-where">
+          {patch.artist && <span>{patch.artist}</span>}
+          {patch.song && <span className="mono lv-name">{patch.name}</span>}
           <span>{patch.origin === "pedal" ? "From pedal slot" : "From backup slot"} {num(patch.from_slot)}</span>
           {slot !== null && <span>{saved ? "Saved in slot" : "Saves to slot"} {num(slot)}</span>}
         </p>
+        <div className="lv-plan-row">
+          <ol className="lv-plan" aria-label="The plan">
+            {patch.steps.map((s) => (
+              <li key={s.key} data-status={s.status} title={`${s.label}: ${s.status}`}>
+                <span className="sr-only">{s.label} ({s.status})</span>
+              </li>
+            ))}
+          </ol>
+          <span className="mini" aria-hidden="true">{planText}</span>
+        </div>
       </header>
 
-      <ol className="lm-steps" aria-label="The plan">
-        {patch.steps.map((s) => (
-          <li key={s.key} data-status={s.status}>
-            <span className="led" aria-hidden="true" />
-            {s.label}
-            <span className="visually-hidden"> ({s.status})</span>
-          </li>
-        ))}
-      </ol>
-
       {side === "guitar" ? (
-        <div className="lm-actions">
+        <div className="lv-sec lv-actions">
           <div className="lm-row">
             <label className="field">
               <span>New DI</span>
@@ -252,7 +274,7 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
               {levelmatch.level.marks.length === 0 && <li>No stomps yet.</li>}
               {levelmatch.level.marks.map((m, i) => (
                 <li key={i}>
-                  {m.effect ?? "marker"} {m.on ? "on" : "off"} <span className="vfd">{m.at_s.toFixed(1)} s</span>
+                  {m.effect ?? "marker"} {m.on ? "on" : "off"} <span className="mono">{m.at_s.toFixed(1)} s</span>
                 </li>
               ))}
             </ol>
@@ -262,7 +284,7 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
               ? `This song plays the DI ${clip.name}: ${clip.seconds.toFixed(1)} s, peak ${signed(clip.peak_db)} dBFS.`
               : patch.clip ? `The DI ${patch.clip} is missing. Record it again.` : "No DI yet for this song."}
           </p>
-          {clip?.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
+          {clip?.problems.map((p) => <p key={p} className="lv-error">{p}</p>)}
 
           {version && split && <p className="lm-hint">Listen works on the one-cable rig only.</p>}
           {version && !split && (
@@ -285,7 +307,7 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
           )}
         </div>
       ) : (
-        <div className="lm-actions">
+        <div className="lv-sec lv-actions">
           <div className="lm-row">
             <label className="field">
               <span>DI it plays</span>
@@ -322,12 +344,12 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
               onSend={(t) => change({ target_slot: t === "" ? null : Number(t) - model.screen_offset })}
             />
           </div>
-          {clip?.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
+          {clip?.problems.map((p) => <p key={p} className="lv-error">{p}</p>)}
           {patch.stomps.length > 0 && (
             <ol className="lm-marks" aria-label="The stomps a measure replays">
               {patch.stomps.map((s, i) => (
                 <li key={i}>
-                  {s.effect} {s.on ? "on" : "off"} <span className="vfd">{s.at_s.toFixed(1)} s</span>
+                  {s.effect} {s.on ? "on" : "off"} <span className="mono">{s.at_s.toFixed(1)} s</span>
                 </li>
               ))}
             </ol>
@@ -354,158 +376,185 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
             </div>
           )}
           {version && measureWhy && measureWhy !== auxCable && <p className="lm-hint">Play through: {measureWhy}.</p>}
-        </div>
-      )}
-
-      {side === "aux" && stale && (
-        <p className="lm-hint">
-          New DI {patch.clip}: v{stale.n} played {stale.measure!.clip}. Play v{stale.n} through again to update the numbers.
-        </p>
-      )}
-      {(clip || version?.measure) && (
-        <div className="lm-players" role="group" aria-label="Play back">
-          {clip && <Player label={`DI ${clip.name}`} src={api.lmDiUrl(id, clip)} />}
-          {version?.measure && (
-            <Player label={`v${version.n} through the pedal`} src={api.lmTakeUrl(id, version.n, version.measure.measured_at)} />
+          {stale && (
+            <p className="lm-hint">
+              New DI {patch.clip}: v{stale.n} played {stale.measure!.clip}. Play v{stale.n} through again to update the numbers.
+            </p>
           )}
         </div>
       )}
-      <WaveView
-        wave={wave}
-        label={waveVersion === null || !version?.measure ? `The DI ${patch.clip ?? ""}`.trim() : `DI ${version.measure.clip} and v${waveVersion}`}
-      />
+
+      {(clip || version?.measure) && (
+        <div className="lv-sec">
+          <div className="lm-players" role="group" aria-label="Play back">
+            {clip && <Player label={`DI ${clip.name}`} src={api.lmDiUrl(id, clip)} />}
+            {version?.measure && (
+              <Player label={`v${version.n} through the pedal`} src={api.lmTakeUrl(id, version.n, version.measure.measured_at)} />
+            )}
+          </div>
+        </div>
+      )}
+
+      {side === "aux" && versions.length > 0 && (
+        <div className="lv-sec lv-sec-flush">
+          <div className="lv-sec-head">
+            <h3 className="label">Versions</h3>
+            <span className="spacer" />
+            <span className="mini">LU against the reference</span>
+          </div>
+          <ol className="lv-versions">
+            {[...versions].reverse().map((v) => {
+              const open = v.n === version?.n;
+              const off = v.measure?.metrics.vs_reference_lu ?? null;
+              return (
+                <li key={v.n} className={open ? "is-open" : undefined}>
+                  <button className="lv-ver-pick" aria-pressed={open} onClick={() => setPicked(v.n)}>{v.label}</button>
+                  <div className="lv-ver-what">
+                    {v.changed.length > 0 && (
+                      <ul className="lv-changed">
+                        {v.changed.map((c, i) => <li key={i} className="mono">{c}</li>)}
+                      </ul>
+                    )}
+                    <p className="mini">{v.source === "claude" ? "Claude" : "You"} · {clock(v.made_at)}</p>
+                    {v.why && <p className="lv-why">{v.why}</p>}
+                    {v.measure?.problems.map((p) => <p key={p} className="lv-error">{p}</p>)}
+                    <label className="check lv-ver-spec">
+                      <input
+                        type="checkbox"
+                        checked={shown.includes(v.n)}
+                        disabled={!v.measure}
+                        onChange={(e) => setTicked([...shown.filter((n) => n !== v.n), ...(e.target.checked ? [v.n] : [])])}
+                      />
+                      In the spectrum
+                    </label>
+                  </div>
+                  <span className={`num lv-ver-lu${off === null ? " faint" : Math.abs(off) <= 1 ? " text-ok" : " text-warn"}`}>
+                    {off === null ? "–" : signed(off, 2)}
+                    {off !== null && <span className="sr-only"> LU against the reference</span>}
+                  </span>
+                  {v.measure ? (
+                    <TakeButton src={api.lmTakeUrl(id, v.n, v.measure.measured_at)} label={`v${v.n} through the pedal`} />
+                  ) : (
+                    <span className="lv-ver-none mini">Not played</span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+
+      <div className="lv-sec">
+        <div className="lv-sec-head">
+          <h3 className="label">{waveTake ? "DI over take" : "The DI"}</h3>
+          <span className="spacer" />
+          <span className="lv-key"><span className="lv-swatch di" aria-hidden="true" />DI</span>
+          {waveTake && <span className="lv-key"><span className="lv-swatch take" aria-hidden="true" />v{waveVersion}</span>}
+        </div>
+        <WaveView
+          wave={wave}
+          label={waveVersion === null || !version?.measure ? `The DI ${patch.clip ?? ""}`.trim() : `DI ${version.measure.clip} and v${waveVersion}`}
+        />
+      </div>
+
       {side === "aux" && (
         <>
-          <SpectrumView spectrum={spectrum} highlight={version?.n ?? null} />
+          <div className="lv-sec">
+            <div className="lv-sec-head">
+              <h3 className="label">Tone against the DI</h3>
+            </div>
+            <SpectrumView spectrum={spectrum} highlight={version?.n ?? null} />
+          </div>
 
           {measured.length > 0 && (
-            <div className="plan">
-              <h3 className="plan-title">The numbers</h3>
-              <table className="plan-table lm-metrics">
-                <thead>
-                  <tr>
-                    <th scope="col"><span className="visually-hidden">Reading</span></th>
-                    {lm.reference && <th scope="col">Reference <small>{lm.reference.clip}</small></th>}
-                    {measured.map((v) => {
-                      const off = v.measure!.metrics.vs_reference_lu;
-                      return (
-                        <th key={v.n} scope="col" className={otherRig(v.measure!.clip)}>
-                          v{v.n} <small>{v.measure!.clip}</small> {off !== null && Math.abs(off) <= 1 && <span className="badge">matched</span>}
-                        </th>
-                      );
-                    })}
-                  </tr>
-                </thead>
-                <tbody>
-                  {LINES.map((line) => (
-                    <tr key={line.label}>
-                      <th scope="row">{line.label} {line.unit && <small>{line.unit}</small>}</th>
-                      {lm.reference && <td>{line.reference?.(lm.reference) ?? "–"}</td>}
+            <div className="lv-sec">
+              <h3 className="label lv-sec-title">The numbers</h3>
+              <div className="table-wrap">
+                <table className="table lm-metrics">
+                  <thead>
+                    <tr>
+                      <th scope="col"><span className="sr-only">Reading</span></th>
+                      {lm.reference && <th scope="col" className="r">Reference <small>{lm.reference.clip}</small></th>}
                       {measured.map((v) => {
-                        const m = v.measure!;
-                        const d = m.deltas.vs_previous;
-                        const moved = d && line.change ? line.change(d) : null;
+                        const off = v.measure!.metrics.vs_reference_lu;
                         return (
-                          <td key={v.n} className={otherRig(m.clip)}>
-                            {line.value(m.metrics)}
-                            {moved !== null && <small>{signed(moved, line.digits)}</small>}
-                          </td>
+                          <th key={v.n} scope="col" className={`r ${otherRig(v.measure!.clip) ?? ""}`.trim()}>
+                            v{v.n} <small>{v.measure!.clip}</small> {off !== null && Math.abs(off) <= 1 && <span className="badge ok">matched</span>}
+                          </th>
                         );
                       })}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {LINES.map((line) => (
+                      <tr key={line.label}>
+                        <th scope="row">{line.label} {line.unit && <small>{line.unit}</small>}</th>
+                        {lm.reference && <td className="r">{line.reference?.(lm.reference) ?? "–"}</td>}
+                        {measured.map((v) => {
+                          const m = v.measure!;
+                          const d = m.deltas.vs_previous;
+                          const moved = d && line.change ? line.change(d) : null;
+                          return (
+                            <td key={v.n} className={`r ${otherRig(m.clip) ?? ""}`.trim()}>
+                              {line.value(m.metrics)}
+                              {moved !== null && <small>{signed(moved, line.digits)}</small>}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
-
-          <h3>Versions</h3>
-          <ol className="lm-versions">
-            {[...versions].reverse().map((v) => (
-              <li key={v.n} className={v.n === version?.n ? "is-open" : undefined}>
-                <p>
-                  <b>{v.label}</b> · {v.source === "claude" ? "Claude" : "You"} · {clock(v.made_at)}
-                </p>
-                {v.changed.length > 0 && (
-                  <ul>
-                    {v.changed.map((c, i) => <li key={i} className="vfd">{c}</li>)}
-                  </ul>
-                )}
-                {v.why && <p>{v.why}</p>}
-                {v.measure?.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
-                {v.measure && <Player label={`v${v.n} through the pedal`} src={api.lmTakeUrl(id, v.n, v.measure.measured_at)} />}
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={shown.includes(v.n)}
-                    disabled={!v.measure}
-                    onChange={(e) => setTicked([...shown.filter((n) => n !== v.n), ...(e.target.checked ? [v.n] : [])])}
-                  />
-                  In the spectrum
-                </label>
-              </li>
-            ))}
-          </ol>
         </>
       )}
 
       {side === "guitar" && patch.listens.length > 0 && (
-        <>
-          <h3>Listens</h3>
-          <ul className="lm-listens">
+        <div className="lv-sec">
+          <h3 className="label lv-sec-title">Listens</h3>
+          <ul className="lv-feed">
             {[...patch.listens].reverse().map((l) => (
               <li key={l.n}>
-                <p>Listen {l.n} · v{l.version} · {l.seconds.toFixed(0)} s · {clock(l.measured_at)}</p>
-                <p className="vfd">
+                <p className="mini">Listen {l.n} · v{l.version} · {l.seconds.toFixed(0)} s · {clock(l.measured_at)}</p>
+                <p className="mono lv-listen-nums">
                   {fixed(l.levels.loudness_lufs)} LUFS
                   {l.vs_reference_lu !== null && ` · ${signed(l.vs_reference_lu)} LU from the reference`}
                   {` · VU ${fixed(l.levels.vu_db)} dB · peak ${fixed(l.levels.peak_db)} dB`}
                 </p>
-                {l.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
+                {l.problems.map((p) => <p key={p} className="lv-error">{p}</p>)}
                 <Player label={`Listen ${l.n}, you through v${l.version}`} src={api.lmListenUrl(id, l.n, l.measured_at)} />
               </li>
             ))}
           </ul>
-        </>
+        </div>
       )}
 
       {side === "aux" && (
         <>
-          <h3>Notes</h3>
-          {feed.length === 0 ? (
-            <p className="lm-hint">Claude's proposals and your decisions show here.</p>
-          ) : (
-            <ol className="lm-notes">
-              {feed.map((f, i) => (
-                <li key={i}>
-                  <p>
-                    <b>{f.said}</b>{f.version !== null && ` · v${f.version}`} · {f.source === "claude" ? "Claude" : "You"} · {clock(f.at)}
-                  </p>
-                  {f.text && <p>{f.text}</p>}
-                </li>
-              ))}
-            </ol>
-          )}
-
-          <div className="lm-decide" role="group" aria-label="Your decision">
-            {version && (
-              <>
-                <button className="button primary" disabled={patch.approved === version.n} onClick={() => decide("approve")}>
-                  Approve v{version.n}
-                </button>
-                <button className="button" onClick={() => decide("deny")}>Deny v{version.n}</button>
-              </>
+          <div className="lv-sec">
+            <h3 className="label lv-sec-title">Notes</h3>
+            {feed.length === 0 ? (
+              <p className="lm-hint">Claude's proposals and your decisions show here.</p>
+            ) : (
+              <ol className="lv-notes">
+                {feed.map((f, i) => (
+                  <li key={i}>
+                    <span className="pill lv-said">{f.said}</span>
+                    <div>
+                      <p className="mini">{noteMeta(f)}</p>
+                      {f.text && <p className="lv-note-text">{f.text}</p>}
+                    </div>
+                  </li>
+                ))}
+              </ol>
             )}
-            <button
-              className="button danger"
-              disabled={patch.saved_slot !== null}
-              title={patch.saved_slot !== null ? `${patch.name} is saved in slot ${num(patch.saved_slot)}` : undefined}
-              onClick={() => decide("remove")}
-            >
-              Remove
-            </button>
+          </div>
+
+          <div className="lm-decide lv-decide" role="group" aria-label="Your decision">
             <form
-              className="lm-row"
+              className="lv-note-form"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (note.trim()) decide("note");
@@ -514,17 +563,42 @@ export function LevelPatch({ id, lm, side }: { id: string; lm: LevelMatch; side:
               <input aria-label="Note" placeholder="Why, or a note for Claude" value={note} onChange={(e) => setNote(e.target.value)} />
               <button className="button" type="submit" disabled={!note.trim()}>Send note</button>
             </form>
-            {patch.approved !== null && slot !== null && (
-              <button className="button primary" disabled={busy || saved || saveWhy !== null} title={saveWhy ?? undefined} onClick={save}>
-                {saved ? `Saved in slot ${num(slot)}` : over ? `Save over slot ${num(slot)}` : `Save to slot ${num(slot)}`}
+            <div className="lv-decide-buttons">
+              {version && (
+                <button className="button primary" disabled={patch.approved === version.n} onClick={() => decide("approve")}>
+                  <Icon name="check" />
+                  Approve v{version.n}
+                </button>
+              )}
+              {patch.approved !== null && slot !== null && (
+                <button className="button primary" disabled={busy || saved || saveWhy !== null} title={saveWhy ?? undefined} onClick={save}>
+                  {saved ? `Saved in slot ${num(slot)}` : over ? `Save over slot ${num(slot)}` : `Save to slot ${num(slot)}`}
+                </button>
+              )}
+              <span className="spacer" />
+              {version && <button className="button quiet" onClick={() => decide("deny")}>Deny v{version.n}</button>}
+              <button
+                className="button quiet danger"
+                disabled={patch.saved_slot !== null}
+                title={patch.saved_slot !== null ? `${patch.name} is saved in slot ${num(patch.saved_slot)}` : undefined}
+                onClick={() => decide("remove")}
+              >
+                Remove
               </button>
-            )}
+            </div>
             {patch.approved !== null && saveWhy && <p className="lm-hint">{saveWhy}</p>}
           </div>
         </>
       )}
     </section>
   );
+}
+
+/** Pause every take player on the page but `self`, so two never sound at once. */
+function pauseOthers(self: HTMLAudioElement) {
+  for (const other of document.querySelectorAll<HTMLAudioElement>(".lm-player audio")) {
+    if (other !== self) other.pause();
+  }
 }
 
 /** A native player for one take or DI. It loads nothing until you press play, so a long list stays
@@ -539,13 +613,54 @@ function Player({ label, src }: { label: string; src: string }) {
         preload="none"
         src={src}
         aria-label={label}
-        onPlay={(e) => {
-          for (const other of document.querySelectorAll<HTMLAudioElement>(".lm-player audio")) {
-            if (other !== e.currentTarget) other.pause();
-          }
-        }}
+        onPlay={(e) => pauseOthers(e.currentTarget)}
       />
     </figure>
+  );
+}
+
+/** One take behind a play button, for a table line or a version line. It loads nothing until you press
+ * play, and it pauses every other player on the page. `src` null: there is no take to play yet. */
+export function TakeButton({ src, label }: { src: string | null; label: string }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => setPlaying(false), [src]);
+  if (!src) {
+    return (
+      <button type="button" className="icon-button sm" disabled aria-label={`Nothing to play yet: ${label}`}>
+        <Icon name="play" />
+      </button>
+    );
+  }
+  const toggle = () => {
+    const a = audio.current;
+    if (!a) return;
+    if (a.paused) a.play().catch(() => setPlaying(false));
+    else a.pause();
+  };
+  return (
+    <span className="lm-player lv-take">
+      <button
+        type="button"
+        className={`icon-button sm${playing ? " is-playing" : ""}`}
+        aria-label={`${playing ? "Pause" : "Play"} ${label}`}
+        onClick={toggle}
+      >
+        <Icon name={playing ? "pause" : "play"} />
+      </button>
+      <audio
+        ref={audio}
+        key={src}
+        preload="none"
+        src={src}
+        onPlay={(e) => {
+          pauseOthers(e.currentTarget);
+          setPlaying(true);
+        }}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+      />
+    </span>
   );
 }
 

@@ -19,6 +19,8 @@ const dbfs = (db: number) => `${db.toFixed(1).replace("-", "−")} dBFS`;
 const by = (song: string, artist: string) => (artist ? `${song} by ${artist}` : song);
 
 const KEPT_OLD = "Record again kept nothing. The old DI stays.";
+/** Each take's state as a dot. */
+const TAKE_DOT = { recorded: "dot ok", hot: "dot bad", failed: "dot bad", skipped: "dot ring idle" } as const;
 
 /** The list with a "Record again" run's songs put in place of the old rows. A new row with no clip
  * (skipped, or nothing kept) leaves the patch's DI as it was, so the old recorded row stays, with one
@@ -132,9 +134,9 @@ export function RecordAll({ lm, onState }: { lm: LevelMatch; onState: (s: LevelM
   };
 
   // JobBar shows the scratch slot error with its Clear button, so the note leaves that one out.
-  const errorNote = error && !error.includes(CLEAR_ASK) && <p className="detail-note error" role="alert">{error}</p>;
+  const errorNote = error && !error.includes(CLEAR_ASK) && <p className="lv-error" role="alert">{error}</p>;
   const times = (
-    <div className="lm-row">
+    <div className="lm-row lv-times">
       <label className="field">
         <span>Take length (s)</span>
         <input type="number" min={TAKE.min} max={TAKE.max} step={1} value={take}
@@ -181,31 +183,35 @@ export function RecordAll({ lm, onState }: { lm: LevelMatch; onState: (s: LevelM
 
   if (songs.length === 0) {
     return (
-      <p className="empty">
+      <p className="empty-state">
         There are no songs yet. Build the queue on the <a href="#levels/guitar">Guitar in</a> page first.
       </p>
     );
   }
 
   return (
-    <div className="lm-actions lm-all-setup">
-      <h2>Songs to record: {picked.length}</h2>
-      {picked.length > 0 ? (
-        <ol className="lm-takes" aria-label="Songs to record">
-          {picked.map((p) => (
-            <li key={p.id} data-state={hasDi(p) ? "recorded" : "todo"}>
-              <span className="led" aria-hidden="true" />
-              <span>
-                <b>{p.song || p.name}</b>
-                {p.artist && <small>{p.artist}</small>}
-              </span>
-              <span>{hasDi(p) ? "Has a DI: records it again" : "No DI yet"}</span>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="lm-hint">Every song has a DI. Tick the box below to record them again.</p>
-      )}
+    <div className="lv-all-setup">
+      <section className="card lv-all-songs" aria-labelledby="all-songs-title">
+        <div className="card-head">
+          <h2 id="all-songs-title">Songs to record: <span className="mono">{picked.length}</span></h2>
+        </div>
+        {picked.length > 0 ? (
+          <ol className="lv-takes" aria-label="Songs to record">
+            {picked.map((p) => (
+              <li key={p.id} data-state={hasDi(p) ? "recorded" : "todo"}>
+                <span className={hasDi(p) ? "dot ok" : "dot ring idle"} aria-hidden="true" />
+                <span>
+                  <b>{p.song || p.name}</b>
+                  {p.artist && <small>{p.artist}</small>}
+                </span>
+                <span className="mini">{hasDi(p) ? "Has a DI: records it again" : "No DI yet"}</span>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="lm-hint lv-all-pad">Every song has a DI. Tick the box below to record them again.</p>
+        )}
+      </section>
       {withDi.length > 0 && (
         <label className="check">
           <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
@@ -221,7 +227,7 @@ export function RecordAll({ lm, onState }: { lm: LevelMatch; onState: (s: LevelM
       {rigRows}
       {errorNote}
       <div className="lm-run-buttons">
-        <button className="button primary" disabled={picked.length === 0 || blocked} onClick={() => start(null)}>
+        <button className="button primary lg" disabled={picked.length === 0 || blocked} onClick={() => start(null)}>
           Start: record {picked.length} {picked.length === 1 ? "song" : "songs"}
         </button>
       </div>
@@ -240,18 +246,18 @@ function Running({ run }: { run: LmRecordAllJob }) {
 
   return (
     <>
-      <div className="lm-run">
+      <div className="lm-run lv-run">
         <p className="lm-run-count">Song {run.index + 1} of {run.total}</p>
         <h2 className="lm-run-song">{run.song}</h2>
         {run.artist && <p className="lm-run-artist">{run.artist}</p>}
-        <p className={`lm-run-phase vfd${run.phase === "recording" ? " is-recording" : ""}`} role="status">
+        <p className={`lm-run-phase lv-phase${run.phase === "recording" ? " is-recording" : ""}`} role="status">
           <span>{phase}</span>
           <span className="lm-run-seconds">{Math.ceil(run.seconds_left)}</span>
           <span className="visually-hidden"> seconds</span>
         </p>
         {waiting && <p className="lm-run-hint">The take starts at your first note.</p>}
         {run.phase === "recording" && levelmatch.level && <LiveMeter level={levelmatch.level} />}
-        <span className="meter-bar" aria-hidden="true">
+        <span className="lv-progress lv-progress-wide" aria-hidden="true">
           {run.progress !== null && <span style={{ width: `${Math.min(run.progress, 1) * 100}%` }} />}
         </span>
         <p className="lm-run-next">{run.next ? `Next: ${by(run.next.song, run.next.artist)}` : "This is the last song."}</p>
@@ -286,7 +292,7 @@ function Running({ run }: { run: LmRecordAllJob }) {
 
       {run.takes.length > 0 && (
         <>
-          <h2 className="lm-all-heading">Done so far</h2>
+          <h2 className="label lv-all-heading">Done so far</h2>
           <SongList songs={run.takes} />
         </>
       )}
@@ -309,7 +315,7 @@ function Done({ result, againWhy, againDisabled, onAgain, onNew, children }: {
   const hot = songs.filter((s) => s.too_hot).length;
   return (
     <>
-      <div className="lm-run">
+      <div className="lm-run lv-run">
         <p className="lm-run-count">{result.stopped ? "Stopped" : "Finished"}</p>
         <h2 className="lm-run-song">
           {recorded} recorded, {skipped} skipped, {hot} too hot
@@ -333,7 +339,7 @@ function SongList({ songs, onAgain, againDisabled = false }: {
   againDisabled?: boolean;
 }) {
   return (
-    <ol className="lm-takes" aria-label="Takes">
+    <ol className="lv-takes card" aria-label="Takes">
       {songs.map((s, i) => {
         const state = s.skipped ? "skipped" : s.clip === null ? "failed" : s.too_hot ? "hot" : "recorded";
         const said =
@@ -342,18 +348,18 @@ function SongList({ songs, onAgain, againDisabled = false }: {
           : `${state === "hot" ? "Too hot" : "Recorded"}: peak ${dbfs(s.peak_db ?? 0)}${s.seconds === null ? "" : `, ${s.seconds.toFixed(0)} s`}`;
         return (
           <li key={`${i}-${s.pid}`} data-state={state}>
-            <span className="led" aria-hidden="true" />
+            <span className={TAKE_DOT[state]} aria-hidden="true" />
             <span>
               <b>{s.song}</b>
               {s.artist && <small>{s.artist}</small>}
             </span>
-            <span>{said}</span>
+            <span className="lv-take-said">{said}</span>
             {onAgain && (
-              <button className="button" disabled={againDisabled} onClick={() => onAgain(s.pid)}>
+              <button className="button sm" disabled={againDisabled} onClick={() => onAgain(s.pid)}>
                 Record again
               </button>
             )}
-            {!s.skipped && s.problems.map((p) => <p key={p} className="detail-note error">{p}</p>)}
+            {!s.skipped && s.problems.map((p) => <p key={p} className="lv-error">{p}</p>)}
           </li>
         );
       })}

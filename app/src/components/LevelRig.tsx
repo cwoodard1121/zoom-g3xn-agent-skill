@@ -2,10 +2,12 @@
 // on the Aux in page only: how the rig is wired (one cable or two channels), the sound devices, the
 // loop's numbers, Probe, Test tone, Hi-Z gain and Calibrate with their checks. JobBar, on every Levels page:
 // the running job, the live input level while a recording or a listen runs, and Clear the scratch slot.
+// RigCorner: the rig in one small card, for the corner of a Levels page.
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { LevelMatch, LmCable, LmClip, LmDevices, LmJobKind, LmProbe, LmRigRequest, LmSetup, LmTone } from "../api";
 import { usePedal } from "../pedal";
+import { Icon } from "./Icon";
 
 const SETUPS: { setup: LmSetup; label: string }[] = [
   { setup: "swap", label: "One cable" },
@@ -71,16 +73,16 @@ export function CableBar({ lm, need, onState }: { lm: LevelMatch; need: "guitar"
   const cable = CABLES[need];
   if (lm.rig.setup === "split") {
     return (
-      <p className="lm-cable" data-ready="true">
-        <span className="led" aria-hidden="true" />
+      <p className="lv-cable" data-ready="true">
+        <span className="dot ok" aria-hidden="true" />
         Two channels: the guitar goes to the Hi-Z channel, the aux to the pedal. No cable to move.
       </p>
     );
   }
   if (lm.cable === need) {
     return (
-      <p className="lm-cable" data-ready="true">
-        <span className="led" aria-hidden="true" />
+      <p className="lv-cable" data-ready="true">
+        <span className="dot ok" aria-hidden="true" />
         {cable.is}
       </p>
     );
@@ -90,9 +92,9 @@ export function CableBar({ lm, need, onState }: { lm: LevelMatch; need: "guitar"
     if (s) onState(s);
   };
   return (
-    <div className="lm-cable lm-row" data-ready="false">
+    <div className="lv-cable card" data-ready="false">
       <p>
-        <span className="led" aria-hidden="true" />
+        <span className="dot warn" aria-hidden="true" />
         {cable.plug}
       </p>
       <button className="button primary" disabled={busy} onClick={press}>{cable.label}</button>
@@ -145,8 +147,11 @@ export function AuxRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatc
   const calibrateFailed = rig.checks.some((c) => c.kind === "calibrate" && !c.passed);
 
   return (
-    <section className="lm-rig" aria-labelledby="rig-title">
-      <h2 id="rig-title">The loop: pedal out, back in through the aux</h2>
+    <section className="card lv-rig" aria-labelledby="rig-title">
+      <div className="card-head">
+        <h2 id="rig-title" className="label">The loop: pedal out, back in through the aux</h2>
+      </div>
+      <div className="lv-rig-body">
       <div className="lm-row">
         <span className="segmented" role="group" aria-label="Rig setup">
           {SETUPS.map(({ setup, label }) => (
@@ -169,7 +174,7 @@ export function AuxRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatc
         {split && (
           <>
             <button className="button" disabled={busy} onClick={() => act(() => api.lmHiz())}>Hi-Z gain</button>
-            <span className="vfd">{rig.hiz_gain_db === null ? "not measured" : `${signed(rig.hiz_gain_db)} dB`}</span>
+            <span className="lv-readout mono">{rig.hiz_gain_db === null ? "not measured" : `${signed(rig.hiz_gain_db)} dB`}</span>
           </>
         )}
       </div>
@@ -202,17 +207,17 @@ export function AuxRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatc
       </div>
       {devices?.problem && <p className="detail-note error">{devices.problem}</p>}
 
-      <ul className="lm-readouts" aria-label="The loop">
-        <li className="vfd">playback gain {signed(rig.playback_gain_db)} dB</li>
-        <li className="vfd">recorder offset {signed(rig.offset_db)} dB</li>
-        <li className="vfd">delay {rig.delay_ms === null ? "–" : `${rig.delay_ms.toFixed(1)} ms`}</li>
-        <li className="vfd">Empty baseline {rig.baseline_slope === null ? "–" : rig.baseline_slope.toFixed(2)}</li>
-        <li className="vfd">{rig.probed_at === null ? "not probed" : `probed ${clock(rig.probed_at)}`}</li>
-        <li className="vfd">
+      <ul className="lv-readouts" aria-label="The loop">
+        <li className="lv-readout mono">playback gain {signed(rig.playback_gain_db)} dB</li>
+        <li className="lv-readout mono">recorder offset {signed(rig.offset_db)} dB</li>
+        <li className="lv-readout mono">delay {rig.delay_ms === null ? "–" : `${rig.delay_ms.toFixed(1)} ms`}</li>
+        <li className="lv-readout mono">Empty baseline {rig.baseline_slope === null ? "–" : rig.baseline_slope.toFixed(2)}</li>
+        <li className="lv-readout mono">{rig.probed_at === null ? "not probed" : `probed ${clock(rig.probed_at)}`}</li>
+        <li className={`lv-readout mono${calibrateFailed ? " text-bad" : ""}`}>
           {calibrateFailed ? "calibrate failed" : rig.calibrated_at === null ? "not calibrated" : `calibrated ${clock(rig.calibrated_at)}`}
         </li>
         {probe && (
-          <li className="vfd">
+          <li className="lv-readout mono">
             {split ? "mute" : "marker"} {probeDb === null ? "–" : `${signed(probeDb, split ? 1 : 2)} dB`}
           </li>
         )}
@@ -272,11 +277,11 @@ export function AuxRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatc
           if (!checks.length) return null;
           return (
             <div key={kind}>
-              <h3>{label}</h3>
+              <h3 className="label">{label}</h3>
               <ul>
                 {checks.map((c) => (
                   <li key={c.name}>
-                    <span className={`led ${c.passed ? "lm-pass" : "lm-fail"}`} aria-label={c.passed ? "passed" : "failed"} />
+                    <span className={`dot ${c.passed ? "ok" : "bad"}`} role="img" aria-label={c.passed ? "passed" : "failed"} />
                     {c.text}
                   </li>
                 ))}
@@ -285,7 +290,50 @@ export function AuxRig({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatc
           );
         })}
       </div>
+      </div>
     </section>
+  );
+}
+
+/** The loop is probed, its playback level is set and no check failed. */
+export function rigReady(lm: LevelMatch): boolean {
+  const { rig } = lm;
+  const hasLevel = rig.setup === "split" ? rig.hiz_at !== null || rig.gain_at !== null : rig.calibrated_at !== null;
+  return rig.probed_at !== null && hasLevel && !rig.checks.some((c) => !c.passed);
+}
+
+/** The rig, small, for the corner of a Levels page: which cable is in, how the loop stands and its three
+ * numbers. On the Aux in page "Rig" opens and closes the full loop panel. Elsewhere it goes to that page. */
+export function RigCorner({ lm, open, onToggle, controls }: {
+  lm: LevelMatch;
+  open?: boolean;
+  onToggle?: () => void;
+  controls?: string;
+}) {
+  const { rig } = lm;
+  const split = rig.setup === "split";
+  const ready = rigReady(lm);
+  const cable = split ? "Two channels" : lm.cable === "guitar" ? "Guitar in" : lm.cable === "aux" ? "Aux in" : "No cable said";
+  const loop =
+    rig.checks.some((c) => c.kind === "calibrate" && !c.passed) ? "calibrate failed"
+    : rig.calibrated_at !== null ? "loop calibrated"
+    : rig.probed_at !== null ? "loop probed"
+    : "loop not probed";
+  return (
+    <div className="card lv-rig-corner">
+      <span className={`dot ${ready ? "ok" : "warn"}`} aria-hidden="true" />
+      <div className="lv-rig-corner-text">
+        <span className="lv-rig-corner-line">{cable} · {loop}</span>
+        <span className="mono mini">
+          delay {rig.delay_ms === null ? "–" : `${rig.delay_ms.toFixed(0)} ms`} · gain {signed(rig.playback_gain_db, 2)} · offset {signed(rig.offset_db, 2)}
+        </span>
+      </div>
+      {onToggle ? (
+        <button className="button sm quiet" aria-expanded={open} aria-controls={controls} onClick={onToggle}>Rig</button>
+      ) : (
+        <a className="button sm quiet" href="#levels/aux" aria-label="Rig, on the Aux in page">Rig</a>
+      )}
+    </div>
   );
 }
 
@@ -305,25 +353,44 @@ export function JobBar({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatc
   };
   if (!job && !level && !scratchTaken) return null;
 
+  const pct = job?.progress != null ? Math.round(Math.min(job.progress, 1) * 100) : null;
+
   return (
-    <section className="lm-rig lm-jobbar" aria-label="The running job">
-      {job && (
-        <div className="lm-job" role="status">
-          <span className="vfd">{job.doing || job.kind}</span>
-          <span className="meter-bar" aria-hidden="true">
-            {job.progress !== null && <span style={{ width: `${Math.min(job.progress, 1) * 100}%` }} />}
-          </span>
-          {job.kind === "record_all" && <a className="button primary" href={RECORD_ALL_HREF}>Open Record all</a>}
-          <button className="button" onClick={() => act(() => api.lmStop(KEEPS.includes(job.kind)))}>
-            {KEEPS.includes(job.kind) ? "Stop and keep" : "Cancel"}
-          </button>
+    <section className="card lv-job" aria-label="The running job">
+      {(job || level) && (
+        <div className="lv-job-row">
+          {job && (
+            <>
+              <span className="dot busy" aria-hidden="true" />
+              <span className="lv-job-doing" role="status">{job.doing || job.kind}</span>
+              <span
+                className="lv-progress"
+                role="progressbar"
+                aria-label="Job progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={pct ?? undefined}
+              >
+                {pct !== null && <span style={{ width: `${pct}%` }} />}
+              </span>
+            </>
+          )}
+          {level && <LiveMeter level={level} />}
+          <span className="spacer" />
+          {job?.kind === "record_all" && <a className="button sm primary" href={RECORD_ALL_HREF}>Open Record all</a>}
+          {job && (
+            <button className="button sm" onClick={() => act(() => api.lmStop(KEEPS.includes(job.kind)))}>
+              {KEEPS.includes(job.kind) ? "Stop and keep" : "Cancel"}
+            </button>
+          )}
         </div>
       )}
-      {level && <LiveMeter level={level} />}
       {scratchTaken && (
-        <div className="lm-row">
-          <p className="detail-note error" role="alert">{scratchTaken}.</p>
-          <button className="button" disabled={busy} title="Write an Empty patch over the scratch slot. The old patch is kept in a file." onClick={clearScratch}>
+        <div className="lv-job-row lv-job-error">
+          <p className="text-bad" role="alert">{scratchTaken}.</p>
+          <span className="spacer" />
+          <button className="button sm" disabled={busy} title="Write an Empty patch over the scratch slot. The old patch is kept in a file." onClick={clearScratch}>
+            <Icon name="trash" />
             Clear the scratch slot
           </button>
         </div>
@@ -335,15 +402,15 @@ export function JobBar({ lm, onState }: { lm: LevelMatch; onState: (s: LevelMatc
 /** The live input level while a take or a listen runs: 30 segments, the dBFS number and the state. */
 export function LiveMeter({ level }: { level: NonNullable<ReturnType<typeof usePedal>["levelmatch"]["level"]> }) {
   return (
-    <div className="lm-meter">
-      <span className="tuner-meter compact" aria-hidden="true">
+    <div className="lv-meter">
+      <span className="lv-meter-segs" aria-hidden="true">
         {METER.map((floor) => {
           const peak = level.peak_db > floor && level.peak_db <= floor + 2;
-          return <span key={floor} className={`seg${level.db > floor ? " lit" : ""}${peak ? " lm-peak" : ""}`} />;
+          return <span key={floor} className={`lv-seg${level.db > floor ? " lit" : ""}${floor >= -2 ? " hot" : ""}${peak ? " peak" : ""}`} />;
         })}
       </span>
-      <span className="vfd">{level.db.toFixed(0)} dBFS</span>
-      <span>{level.recording ? `recording ${level.seconds.toFixed(1)} s` : "waiting for you to play"}</span>
+      <span className="mono lv-meter-db">{level.db.toFixed(0)} dBFS</span>
+      <span className="mini">{level.recording ? `recording ${level.seconds.toFixed(1)} s` : "waiting for you to play"}</span>
     </div>
   );
 }

@@ -1,0 +1,270 @@
+/* Levels in the Console look: the five-step process, the song table with its numbers, the open song's
+   card, the rig in the corner, and Record all. Every class here starts with lv-. The old lm- rules in
+   styles.css still load: this file loads after them and sets what the Console look needs.
+   Tokens come from theme.css. */
+
+:where(.lv-page) p { margin: 0; }
+.lv-page { padding-bottom: var(--sp-6); }
+.lv-head-text { display: grid; gap: 4px; min-width: 0; }
+.lv-head-text .page-sub { margin: 0; }
+.lv-back { justify-self: start; margin: 0 0 4px -8px; }
+.lv-page .page-actions { gap: var(--sp-3); }
+
+/* ---------- the rig, small, in the corner ---------- */
+
+.lv-rig-corner { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 12px; min-width: 0; }
+.lv-rig-corner-text { display: flex; flex-direction: column; min-width: 0; }
+.lv-rig-corner-line { font-size: 12px; font-weight: var(--fw-medium); color: var(--c-text); }
+.lv-rig-corner .mini { overflow-wrap: anywhere; }
+
+/* ---------- the page's own line, the cable, Record all ---------- */
+
+.lv-side-note { display: grid; gap: 2px; }
+.lv-side-note h2 { font-size: var(--fs-md); }
+.lv-side-note p { color: var(--c-text-muted); font-size: var(--fs-ui); max-width: 80ch; }
+
+.lv-cable { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--fs-ui); font-weight: var(--fw-medium); color: var(--c-text-2); }
+.lv-cable.card { flex-wrap: wrap; gap: 10px 14px; padding: 10px 14px; border-color: #5c4224; color: var(--c-text); }
+.lv-cable.card p { display: flex; align-items: center; gap: 8px; flex: 1 1 240px; min-width: 0; }
+
+.lv-all-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+
+/* ---------- the loop panel (Aux in, behind the Rig button) ---------- */
+
+.lv-rig-body { display: grid; gap: 12px; padding: 12px 14px 14px; }
+.lv-rig input[type="number"], .lv-actions input[type="number"] { width: 92px; }
+.lv-readouts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.lv-readout {
+  display: inline-block; padding: 4px 8px; font-size: 12px; line-height: 1.3; color: var(--c-text-2);
+  background: var(--c-surface-inset); border: 1px solid var(--c-border); border-radius: var(--r-xs);
+}
+.lv-readout.text-bad { color: var(--c-bad); border-color: var(--c-bad-line); }
+.lv-rig .lm-row > .lv-readout { align-self: center; }
+.lv-rig .lm-checks h3 { margin: 0 0 6px; }
+.lv-rig .lm-checks li { align-items: center; }
+
+/* ---------- the five steps ---------- */
+
+.lv-process {
+  list-style: none; margin: 0; padding: 0; overflow: hidden;
+  display: flex; flex-wrap: wrap; gap: 1px; background: var(--c-border);
+}
+.lv-step { flex: 1 1 190px; display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; background: var(--c-surface); }
+.lv-step-n {
+  display: flex; align-items: center; justify-content: center; flex: none;
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 1px solid #2f333a; color: #b4bac3; font: var(--fw-semibold) var(--fs-sm)/1 var(--font-sans);
+}
+.lv-step-label { font-weight: var(--fw-medium); color: var(--c-text-2); }
+.lv-step[data-state="done"] .lv-step-n { background: var(--c-ok-soft); border-color: var(--c-ok-line); color: var(--c-ok-text); }
+.lv-step[data-state="done"] .lv-step-label { color: var(--c-text); }
+.lv-step[data-state="now"] { background: var(--c-surface-current); }
+.lv-step[data-state="now"] .lv-step-n { background: var(--c-accent); border-color: var(--c-accent); color: var(--c-accent-ink); }
+.lv-step[data-state="now"] .lv-step-label { font-weight: var(--fw-semibold); color: var(--c-text-strong); }
+
+/* ---------- the running job and the live level ---------- */
+
+.lv-job { display: grid; gap: 8px; padding: 10px 14px; }
+.lv-job-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; }
+.lv-job-doing { font-weight: var(--fw-medium); color: var(--c-text-strong); min-width: 0; overflow-wrap: anywhere; }
+.lv-job-error p { font-size: var(--fs-ui); flex: 1 1 260px; }
+.lv-job .lv-job-error + .lv-job-row, .lv-job .lv-job-row + .lv-job-error { padding-top: 8px; border-top: 1px solid var(--c-border-subtle); }
+
+.lv-progress {
+  position: relative; display: inline-block; overflow: hidden;
+  flex: 1 1 120px; max-width: 200px; height: 4px; border-radius: 2px; background: var(--c-border);
+}
+.lv-progress > span { display: block; height: 100%; border-radius: 2px; background: var(--c-accent); }
+.lv-progress-wide { display: block; max-width: none; width: 100%; height: 6px; border-radius: 3px; background: var(--c-surface-pressed); }
+
+.lv-meter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.lv-meter-segs { display: inline-flex; gap: 2px; align-items: center; }
+.lv-seg { display: inline-block; width: 5px; height: 12px; border-radius: 1px; background: #22252b; }
+.lv-seg.lit { background: var(--c-ok); }
+.lv-seg.lit.hot { background: var(--c-warn); }
+.lv-seg.peak { background: var(--c-text-strong); }
+.lv-meter-db { min-width: 9ch; font-size: var(--fs-sm); color: var(--c-text-2); }
+
+/* ---------- songs on the left, the open song on the right ---------- */
+
+.lv-split { display: flex; flex-wrap: wrap; gap: var(--sp-4); align-items: flex-start; }
+.lv-songs { flex: 999 1 620px; min-width: 0; }
+.lv-patch, .lv-patch-none { flex: 1 1 400px; min-width: 0; }
+
+.lv-songs-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lv-songs-show { display: flex; justify-content: flex-end; padding: 8px 14px 0; }
+.lv-songs-show .segmented .mono { font-size: 11px; color: var(--c-text-faint); }
+.lv-songs-show .segmented button[aria-pressed="true"] .mono { color: var(--c-text-2); }
+
+.lv-table td { padding-top: 4px; padding-bottom: 4px; }
+.lv-table .lv-col-play { width: 44px; }
+.lv-table tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--c-accent); }
+.lv-table tr.is-removed td { opacity: 0.5; }
+.lv-table tr.is-removed .lv-s1 { text-decoration: line-through; }
+.lv-none { padding: 14px 10px; color: var(--c-text-muted); }
+
+.lv-pick {
+  display: grid; gap: 1px; width: 100%; min-width: 0; padding: 3px 0; margin: 0;
+  background: none; border: 0; border-radius: var(--r-xs); color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.lv-s1, .lv-s2 { display: block; max-width: 250px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lv-s1 { font-weight: var(--fw-medium); color: #eceef1; }
+.lv-s2 { font-size: 12px; color: var(--c-text-soft); }
+.lv-s2 .mono { font-size: 11.5px; }
+.lv-pick:hover .lv-s1 { color: var(--c-text-strong); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--c-border-hover); }
+.lv-pick[aria-current="true"] .lv-s1 { color: var(--c-accent); }
+
+.lv-flag {
+  max-width: 190px; margin-top: 1px; font-size: var(--fs-sm); color: var(--c-warn);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lv-flag.bad { color: var(--c-bad); }
+
+.lv-lu { display: flex; align-items: center; gap: 8px; }
+.lv-lu .num { min-width: 46px; text-align: right; }
+.lv-lu-bar { position: relative; display: inline-block; flex: none; width: 56px; height: 6px; border-radius: 3px; background: var(--c-surface-hover); }
+.lv-lu-band { position: absolute; top: 0; bottom: 0; left: 33.3%; width: 33.4%; border-radius: 2px; background: #24324a; }
+.lv-lu-mid { position: absolute; top: -2px; bottom: -2px; left: 50%; width: 1px; background: #4a505a; }
+.lv-lu-mark { position: absolute; top: -2px; width: 3px; height: 10px; margin-left: -1px; border-radius: 1px; background: var(--c-text); }
+.lv-lu-mark.bad { background: var(--c-bad); }
+
+.lv-foot-note { padding: 0 14px 10px; }
+.lv-start { display: grid; gap: 8px; padding: 12px 14px 14px; border-top: 1px solid var(--c-border); }
+.lv-start select { min-width: 180px; max-width: 100%; }
+
+/* A take behind a play button. The wrapper keeps the .lm-player class so players pause each other. */
+.lm-player.lv-take { display: inline-flex; margin: 0; }
+.icon-button.is-playing { border-color: var(--c-accent); color: var(--c-accent); }
+
+/* ---------- the open song ---------- */
+
+.lv-patch { display: flex; flex-direction: column; }
+.lv-wait { padding: 14px; color: var(--c-text-muted); }
+.lv-patch-head { display: grid; gap: 6px; padding: 14px 14px 12px; }
+.lv-patch-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.lv-patch-title h2 { font-size: var(--fs-lg); min-width: 0; overflow-wrap: anywhere; }
+.lv-where { display: flex; flex-wrap: wrap; column-gap: 6px; }
+.lv-where > span + span::before { content: "·"; margin-right: 6px; color: var(--c-text-faint); }
+.lv-where .lv-name { color: var(--c-text-2); }
+.lv-plan-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 4px; }
+.lv-plan { list-style: none; margin: 0; padding: 0; display: flex; gap: 3px; }
+.lv-plan li { width: 22px; height: 4px; border-radius: 2px; background: var(--c-border-strong); }
+.lv-plan li[data-status="done"] { background: var(--c-ok); }
+.lv-plan li[data-status="doing"] { background: var(--c-accent); }
+.lv-plan li[data-status="skipped"] { background: var(--c-border-subtle); }
+
+.lv-sec { display: grid; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--c-border); min-width: 0; }
+.lv-sec-flush { gap: 0; padding: 0; }
+.lv-sec-flush > .lv-sec-head { padding: 8px 14px; }
+.lv-sec-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+.lv-sec-head h3, .lv-sec-title { margin: 0; }
+.lv-actions { gap: 12px; }
+.lv-error { color: var(--c-bad); font-size: var(--fs-ui); }
+
+/* The versions, newest first */
+.lv-versions { list-style: none; margin: 0; padding: 0; }
+.lv-versions > li {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: start; gap: 4px 10px;
+  padding: 8px 14px; border-top: 1px solid var(--c-border-subtle);
+}
+.lv-versions > li.is-open { background: var(--c-surface-current); box-shadow: inset 2px 0 0 var(--c-accent); }
+.lv-versions > li > .lv-take, .lv-versions > li > .lv-ver-none, .lv-ver-lu { align-self: center; }
+.lv-ver-pick {
+  min-width: 34px; min-height: 24px; padding: 2px 7px; cursor: pointer;
+  font: var(--fw-semibold) 12px/1.2 var(--font-mono); color: var(--c-text);
+  background: var(--c-surface-3); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm);
+}
+.lv-ver-pick:hover { background: var(--c-surface-hover); }
+.lv-ver-pick[aria-pressed="true"] { border-color: var(--c-accent); color: var(--c-accent); }
+.lv-ver-what { display: grid; gap: 3px; min-width: 0; }
+.lv-changed { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.lv-changed li {
+  padding: 1px 6px; font-size: 12px; color: var(--c-text);
+  background: var(--c-surface-inset); border: 1px solid var(--c-border); border-radius: var(--r-xs);
+}
+.lv-why { font-size: var(--fs-ui); color: var(--c-text-2); }
+.lv-ver-spec { margin: 2px 0 0; align-items: center; font-size: var(--fs-sm); color: var(--c-text-muted); }
+.lv-ver-spec input { margin-top: 0; }
+.lv-ver-none { white-space: nowrap; }
+
+/* The waveform and the spectra */
+.lv-glass { height: 120px; }
+.lv-glass.tall { height: 170px; }
+.lv-key { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-sm); color: var(--c-text-soft); }
+.lv-swatch { display: inline-block; flex: none; width: 12px; height: 2px; border-radius: 1px; background: var(--c-text-faint); }
+.lv-swatch.di { background: var(--plate-dim); }
+.lv-swatch.take { background: var(--vfd); }
+.lv-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--fs-sm); color: var(--c-text-soft); }
+.lv-legend li { display: inline-flex; align-items: center; gap: 5px; }
+
+/* The numbers table sits in the card, so it scrolls inside its box */
+.lv-patch .lm-metrics th small, .lv-patch .lm-metrics td small { color: var(--c-text-muted); }
+.lv-patch .lm-metrics th[scope="row"] { text-transform: none; letter-spacing: 0; font-size: var(--fs-ui); color: var(--c-text-2); }
+
+/* The listens and the notes */
+.lv-feed, .lv-notes { list-style: none; margin: 0; padding: 0; display: grid; }
+.lv-feed > li, .lv-notes > li { padding: 8px 0; border-top: 1px solid var(--c-border-subtle); }
+.lv-feed > li:first-child, .lv-notes > li:first-child { border-top: 0; padding-top: 2px; }
+.lv-feed > li { display: grid; gap: 4px; }
+.lv-listen-nums { font-size: 12px; color: var(--c-text); }
+.lv-notes > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; }
+.lv-said { height: 20px; font-size: var(--fs-xs); }
+.lv-note-text { font-size: var(--fs-ui); color: #d5d9de; }
+
+/* The decision bar: the last part of the card, and it stays in reach while the card scrolls */
+.lv-patch .lm-decide.lv-decide {
+  display: grid; gap: 10px; padding: 12px 14px;
+  border: 0; border-top: 1px solid var(--c-border); border-radius: 0 0 var(--r-lg) var(--r-lg);
+  box-shadow: 0 -10px 18px -12px rgba(0, 0, 0, 0.7);
+}
+.lv-note-form { display: flex; gap: 8px; min-width: 0; }
+.lv-note-form input { flex: 1 1 auto; min-width: 0; }
+.lv-decide-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* ---------- Record all ---------- */
+
+.lv-all-setup { display: grid; gap: 14px; max-width: 920px; }
+.lv-all-setup > .check { margin: 0; }
+.lv-all-pad { padding: 12px 14px; }
+.lv-times { gap: 8px 16px; }
+.lv-takes { list-style: none; margin: 0; padding: 0; }
+.lv-takes > li {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px;
+  padding: 8px 14px; border-top: 1px solid var(--c-border-subtle);
+}
+.lv-takes > li:first-child { border-top: 0; }
+.lv-takes b { display: block; font-weight: var(--fw-medium); color: var(--c-text-strong); overflow-wrap: anywhere; }
+.lv-takes small { display: block; font-size: var(--fs-sm); color: var(--c-text-soft); }
+.lv-takes .lv-error { grid-column: 2 / -1; }
+.lv-take-said { font-size: var(--fs-ui); color: var(--c-text-2); }
+.lv-takes [data-state="hot"] .lv-take-said, .lv-takes [data-state="failed"] .lv-take-said { color: var(--c-bad); font-weight: var(--fw-semibold); }
+.lv-takes [data-state="skipped"] { opacity: 0.6; }
+.lv-all-heading { margin-top: 8px; }
+
+.lv-run { max-width: 920px; border-color: var(--c-border); }
+.lm-run-phase.lv-phase { background: var(--c-surface-inset); border: 1px solid var(--c-border); }
+.lm-run-phase.lv-phase.is-recording { color: var(--c-bad); border-color: var(--c-bad-line); background: var(--c-bad-soft); }
+.lv-run .lv-seg { width: 8px; height: 22px; }
+.lv-run .lv-meter-db { font-size: var(--fs-base); }
+
+/* ---------- phone width ---------- */
+
+@media (max-width: 760px) {
+  .lv-page .page-actions { width: 100%; }
+  .lv-rig-corner { flex: 1 1 100%; }
+  .lv-step { flex-basis: 150px; padding: 10px 12px; }
+  .lv-table .lv-song-cell { min-width: 170px; }
+  .lv-s1, .lv-s2 { max-width: 200px; }
+  .lv-songs-show { justify-content: flex-start; }
+  .lv-page .icon-button.sm { width: 36px; height: 36px; }
+  .lv-ver-pick { min-height: 36px; }
+  .lv-versions > li { padding: 10px 12px; }
+  .lv-decide-buttons .spacer { display: none; }
+  .lv-patch .lm-decide.lv-decide { gap: 8px; padding: 10px 12px; }
+  .lv-patch .lv-decide .button { min-height: 40px; }
+  .lv-takes > li { grid-template-columns: auto minmax(0, 1fr); }
+  .lv-takes > li > :nth-child(n + 3) { grid-column: 2; justify-self: start; }
+  .lv-run .lv-seg { width: 6px; }
+  .lv-start .lm-row > * { flex: 1 1 100%; }
+  .lv-start select { min-width: 0; width: 100%; }
+}

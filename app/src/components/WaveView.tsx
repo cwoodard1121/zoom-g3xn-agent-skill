@@ -1,4 +1,4 @@
-// A DI and its take on VFD glass, lined up: the DI in grey on top, the take in amber below, with the
+// A DI and its take on a quiet inset, lined up: the DI in grey on top, the take in the accent below, with the
 // DI's footswitch marks and the stomps a measure replayed. Each track is scaled to its own peak.
 // It draws once per change and never animates.
 import { useCallback, useEffect, useRef } from "react";
@@ -47,7 +47,7 @@ export function WaveView({ wave, label }: { wave: LmWave | null; label?: string 
     if (!(wave.seconds > 0)) return; // no length: no times to place
 
     const x = (s: number) => (s / wave.seconds) * w;
-    g.font = `14px ${ink("--readout")}`;
+    g.font = `11px ${ink("--readout")}`;
 
     // Seconds along the bottom, every 10 s of the clip.
     g.fillStyle = ink("--vfd-dim");
@@ -85,7 +85,7 @@ export function WaveView({ wave, label }: { wave: LmWave | null; label?: string 
     g.setLineDash([]);
   }, [wave]);
   const canvas = useGlass(paint);
-  return <canvas ref={canvas} className="lm-glass" role="img" aria-label={label ?? "The DI and the take"} />;
+  return <canvas ref={canvas} className="lm-glass lv-glass" role="img" aria-label={label ?? "The DI and the take"} />;
 }
 
 /** Text just right of a line at `at`, kept inside the glass. */
